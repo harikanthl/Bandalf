@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import BandalfCore
+import Foundation
+
+/// Jio AirFiber IDU (JIDU6801) — JSON-RPC 2.0 over `POST https://<gateway>/WCGI`.
+///
+/// Login flow (from the router's own web UI): `preLogin {}` → `login {username, password}` → `{token}` →
+/// later calls carry `Authorization: Bearer <token>`. Per-device byte counters exist only for Wi-Fi clients;
+/// wired devices are derived upstream as "WAN total − Wi-Fi sum".
+public actor JioAirFiberAdapter: RouterAdapter {
+    public nonisolated let displayName = "Jio AirFiber"
+    public nonisolated let capabilities: RouterCapabilities = [.listClients, .perDeviceBytes, .wanBytes]
+
+    public typealias PasswordProvider = @Sendable () async throws -> String
+
+    private let endpoint: URL
+    private let username: String
+    private let password: PasswordProvider
+    private let trust: PinnedTrustDelegate
+    private let session: URLSession
+    private var token: String?
+
+    /// - Parameters:
+    ///   - host: the gateway, e.g. "192.168.31.1".
+    ///   - pinnedFingerprint: SHA-256 of the router's certificate. nil only during first-time setup.
+    ///   - password: fetched on demand (e.g. from the Keychain) so it isn't held in memory longer than needed.
+    public init(host: String, username: String, pinnedFingerprint: String?, password: @escaping PasswordProvider) {
+        endpoint = URL(string: "https://\(host)/WCGI")!
+        self.username = username
+        self.password = password
+        trust = PinnedTrustDelegate(pinnedFingerprint: pinnedFingerprint)
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 10
+        config.httpCookieStorage = nil
+        config.urlCache = nil
+        session = URLSession(configuration: config, delegate: trust, delegateQueue: nil)
+    }
+
+    /// The router certificate fingerprint seen on the last connection (show it to the user to pin on first setup).
+    public nonisolated var certificateFingerprint: String? { trust.lastSeenFingerprint }
+
+    // MARK: RouterAdapter
+
+    public func snapshot() async throws -> RouterSnapshot {
+        try await withSession {
+            // One request at a time: the router's CGI handles requests serially and may drop concurrent ones.
+            let wireless: [JioWirelessClient]? = try await self.call("getWirelessClients")
+            let lan: [JioLanClient]? = try await self.call("getLanClients")
+            let ports: [JioPortStatistics]? = try await self.call("getDeviceStatistics")
+            return Self.merge(wireless: wireless ?? [], lan: lan ?? [], ports: ports ?? [], at: Date())
+        }
+    }
+
+    public func logout() async {
+        guard let token else { return }
+        struct LogoutParams: Encodable { let authHeader: String }
+        let _: EmptyParams? = try? await call("logout", params: LogoutParams(authHeader: "Bearer \(token)"))
+        self.token = nil
+    }
+
+    // MARK: Merge (pure, unit-tested)
+
+    static func merge(wireless: [JioWirelessClient], lan: [JioLanClient], ports: [JioPortStatistics], at now: Date) -> RouterSnapshot {
+        var byID: [DeviceID: ClientSnapshot] = [:]
+
+        for lease in lan {
+            guard let id = DeviceID(mac: lease.macAddress) else { continue }
+            let ips = JioParse.addresses(lease.ipv4Address) + JioParse.addresses(lease.ipv6Address)
+            byID[id] = ClientSnapshot(
+                id: id,
+                hostname: lease.hostName?.isEmpty == false ? lease.hostName : nil,
+                ipv4: ips.first(where: { !$0.contains(":") }),
+                ipv6: ips.filter { $0.contains(":") },
+                medium: .wired // until the Wi-Fi list says otherwise (a stale lease also lands here)
+            )
+        }
+
+        for station in wireless {
+            guard let id = DeviceID(mac: station.macAddress) else { continue }
+            var client = byID[id] ?? ClientSnapshot(id: id)
+            client.medium = .wifi(band: station.radio)
+            if station.bytesRx != nil || station.bytesTx != nil {
+                client.reading = CounterReading(
+                    // AP perspective → device perspective: AP transmit = device download.
+                    counters: ByteCounters(download: station.bytesTx?.value ?? 0, upload: station.bytesRx?.value ?? 0),
+                    sessionSeconds: JioParse.seconds(fromDuration: station.timeConnected),
+                    at: now
+                )
+            }
+            byID[id] = client
+        }
+
+        func port(_ name: String, downloadIsRx: Bool) -> CounterReading? {
+            ports.first { $0.port?.uppercased() == name }.map {
+                let rx = $0.rxBs?.value ?? 0, tx = $0.txBs?.value ?? 0
+                return CounterReading(
+                    counters: downloadIsRx ? ByteCounters(download: rx, upload: tx) : ByteCounters(download: tx, upload: rx),
+                    sessionSeconds: JioParse.seconds(fromDuration: $0.uptime),
+                    at: now
+                )
+            }
+        }
+        // Router perspective → device perspective. WAN: received from the internet = download.
+        // LAN: transmitted towards the devices = their download.
+        return RouterSnapshot(
+            clients: byID.values.sorted { $0.id < $1.id },
+            wan: port("WAN", downloadIsRx: true),
+            lan: port("LAN", downloadIsRx: false),
+            takenAt: now
+        )
+    }
+
+    // MARK: Session handling
+
+    private func withSession<T: Sendable>(_ body: () async throws -> T) async throws -> T {
+        if token == nil { try await login() }
+        do {
+            return try await body()
+        } catch RouterError.sessionExpired(_) {
+            token = nil
+            try await login()
+            return try await body()
+        }
+    }
+
+    private func login() async throws {
+        let _: JioPreLogin? = try? await call("preLogin")
+        let result: JioLoginResult?
+        do {
+            result = try await call("login", params: JioLoginParams(username: username, password: try await password()))
+        } catch RouterError.rpc(let code, let message) {
+            throw RouterError.badCredentials(code: code, message: message)
+        }
+        guard let token = result?.token, !token.isEmpty else {
+            throw RouterError.malformedResponse("login returned no token")
+        }
+        self.token = token
+        // The web UI always follows login with these two calls; the session may not be active until they run.
+        let _: EmptyParams? = try? await call("postLogin")
+        let _: EmptyParams? = try? await call("getSessionStatus")
+    }
+
+    // MARK: Transport
+
+    private func call<R: Decodable>(_ method: String) async throws -> R? {
+        try await call(method, params: EmptyParams())
+    }
+
+    private func call<P: Encodable, R: Decodable>(_ method: String, params: P) async throws -> R? {
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token ?? "undefined")", forHTTPHeaderField: "Authorization")
+        request.setValue("no-cache, no-store, must-revalidate", forHTTPHeaderField: "Cache-Control")
+        // The web UI's requests carry these automatically; some firmwares check them (CSRF guard).
+        if let host = endpoint.host() {
+            request.setValue("https://\(host)", forHTTPHeaderField: "Origin")
+            request.setValue("https://\(host)/", forHTTPHeaderField: "Referer")
+        }
+        request.httpBody = try JSONEncoder().encode(RPCRequest(method: method, params: params, id: UUID().uuidString))
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError where error.code == .cancelled || error.code == .serverCertificateUntrusted {
+            throw RouterError.untrustedCertificate(fingerprint: trust.lastSeenFingerprint ?? "unknown")
+        } catch {
+            throw RouterError.unreachable(error.localizedDescription)
+        }
+
+        let isLoginStep = method == "login" || method == "preLogin"
+        if let http = response as? HTTPURLResponse, http.statusCode == 401 || http.statusCode == 403 {
+            if isLoginStep { throw RouterError.rpc(code: "HTTP_\(http.statusCode)", message: "rejected by router") }
+            throw RouterError.sessionExpired(code: "HTTP_\(http.statusCode) on \(method)")
+        }
+        let envelope: RPCEnvelope<R>
+        do {
+            envelope = try JSONDecoder().decode(RPCEnvelope<R>.self, from: data)
+        } catch {
+            throw RouterError.malformedResponse("\(method): \(error)")
+        }
+        guard envelope.status?.uppercased() == "OK" else {
+            let code = envelope.code ?? "UNKNOWN"
+            let upper = code.uppercased()
+            if !isLoginStep, upper.contains("SESSION") || upper.contains("TOKEN") || upper.contains("AUTH") {
+                throw RouterError.sessionExpired(code: "\(code) on \(method): \(envelope.message ?? "")")
+            }
+            throw RouterError.rpc(code: code, message: envelope.message ?? "")
+        }
+        return envelope.results
+    }
+}

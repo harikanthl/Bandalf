@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import BandalfCore
+import Foundation
+import SecurityKit
+import Testing
+@testable import BandalfStore
+
+@Suite struct StoreUsageTests {
+    let mac = DeviceID(mac: "da:00:00:00:00:01")!
+    let tv = DeviceID(mac: "00:00:5e:00:53:02")!
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000) // multiple of 300
+
+    func obs(_ down: UInt64, _ up: UInt64, session: Int, at: Date) -> DeviceObservation {
+        DeviceObservation(id: mac, hostname: "Mac", ipv4: "192.168.31.69", isWired: false,
+                          reading: CounterReading(counters: .init(download: down, upload: up), sessionSeconds: session, at: at))
+    }
+
+    @Test func deltasLandInBucketsAndSum() throws {
+        let s = try BandalfStore.inMemory()
+        try s.recordPoll([obs(1_000, 100, session: 600, at: t0)], at: t0)
+        let d1 = try s.recordPoll([obs(1_500, 150, session: 660, at: t0 + 60)], at: t0 + 60)
+        #expect(d1[mac] == .init(download: 500, upload: 50))
+        try s.recordPoll([obs(2_500, 250, session: 960, at: t0 + 360)], at: t0 + 360)
+        let all = DateInterval(start: t0, duration: 3_600)
+        #expect(try s.totalUsage(in: all) == .init(download: 1_500, upload: 150))
+        let series = try s.series(in: all, step: 300)
+        #expect(series.count == 12)
+        #expect(series[0].bytes.download == 500)
+        #expect(series[1].bytes.download == 1_000)
+        #expect(try s.devices().first?.displayName == "Mac")
+    }
+
+    @Test func wiredDeviceTrackedNotMeasured() throws {
+        let s = try BandalfStore.inMemory()
+        try s.recordPoll([DeviceObservation(id: tv, hostname: "SetTopBox-0750", ipv4: nil, isWired: true, reading: nil)], at: t0)
+        let d = try #require(try s.devices().first)
+        #expect(d.isWired && !d.isMeasured)
+    }
+
+    @Test func renameAndImportLedger() throws {
+        let s = try BandalfStore.inMemory()
+        var ledger = UsageLedger()
+        let cal = Calendar(identifier: .gregorian)
+        ledger.ingest([obs(0, 0, session: 1, at: t0)], at: t0, calendar: cal)
+        ledger.ingest([obs(900, 90, session: 61, at: t0 + 60)], at: t0 + 60, calendar: cal)
+        try s.importLedger(ledger, calendar: cal)
+        try s.rename(mac, to: "  Hari's Mac ")
+        #expect(try s.devices().first?.displayName == "Hari's Mac")
+        let day = cal.dateInterval(of: .day, for: t0)!
+        #expect(try s.totalUsage(in: day).download == 900)
+        // The imported last reading lets the next poll continue the delta chain.
+        let d = try s.recordPoll([obs(1_000, 100, session: 121, at: t0 + 120)], at: t0 + 120)
+        #expect(d[mac] == .init(download: 100, upload: 10))
+    }
+}
+
+@Suite struct StoreFindingTests {
+    func f(_ rule: String, _ sev: Severity = .high) -> Finding {
+        Finding(source: .nuclei, rule: rule, severity: sev, title: rule, detail: "d", target: "192.168.31.29")
+    }
+
+    @Test func findingsTrackNewStillOpenAndResolved() throws {
+        let s = try BandalfStore.inMemory()
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        let a = try s.beginScan(tool: "nuclei", at: t)
+        #expect(try s.finishScan(a, source: .nuclei, findings: [f("x"), f("y", .low)], at: t) == [f("x").id, f("y").id])
+        #expect(try s.openFindings().map(\.finding.rule) == ["x", "y"])
+
+        let b = try s.beginScan(tool: "nuclei", at: t + 86_400)
+        #expect(try s.finishScan(b, source: .nuclei, findings: [f("x")], at: t + 86_400).isEmpty) // x still open, y fixed
+        let open = try s.openFindings()
+        #expect(open.map(\.finding.rule) == ["x"])
+        #expect(open.first?.firstSeen == t)
+
+        let c = try s.beginScan(tool: "nuclei", at: t + 172_800)
+        #expect(try s.finishScan(c, source: .nuclei, findings: [f("x"), f("y", .low)], at: t + 172_800) == [f("y").id]) // y reopened
+        #expect(try s.lastScan(tool: "nuclei")?.count == 2)
+    }
+
+    @Test func failedScanDoesNotResolveAnything() throws {
+        let s = try BandalfStore.inMemory()
+        let a = try s.beginScan(tool: "nuclei")
+        try s.finishScan(a, source: .nuclei, findings: [f("x")])
+        let b = try s.beginScan(tool: "nuclei")
+        try s.finishScan(b, source: .nuclei, findings: [], error: "nuclei timed out")
+        #expect(try s.openFindings().count == 1)
+    }
+}

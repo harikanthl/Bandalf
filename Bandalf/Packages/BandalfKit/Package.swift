@@ -1,0 +1,37 @@
+// swift-tools-version: 6.2
+// BandalfKit — shared engine for the Bandalf Mac hub and iOS viewer.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import PackageDescription
+
+let package = Package(
+    name: "BandalfKit",
+    platforms: [.macOS(.v26), .iOS(.v26)],
+    products: [
+        .library(name: "BandalfCore", targets: ["BandalfCore"]),
+        .library(name: "RouterKit", targets: ["RouterKit"]),
+        .library(name: "SecurityKit", targets: ["SecurityKit"]),
+        .library(name: "BandalfStore", targets: ["BandalfStore"]),
+        .executable(name: "bandalf-probe", targets: ["bandalf-probe"]),
+    ],
+    dependencies: [
+        // Same GRDB as ezlaw (7.12.0) and Operator (7.11.x): SwiftPM reuses its shared clone in ~/Library/Caches/org.swift.swiftpm.
+        .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.12.0"),
+    ],
+    targets: [
+        // Pure models + accounting. No networking, safe for iOS.
+        .target(name: "BandalfCore"),
+        // Router adapters (Mac hub only in practice).
+        .target(name: "RouterKit", dependencies: ["BandalfCore"]),
+        // Wraps real open-source security tools (nuclei, osquery, CISA KEV, …) behind one Findings model. Mac hub only.
+        .target(name: "SecurityKit", dependencies: ["BandalfCore"]),
+        // SQLite (GRDB, MIT): usage time series, devices, findings history, scans.
+        .target(name: "BandalfStore", dependencies: ["BandalfCore", "SecurityKit", .product(name: "GRDB", package: "GRDB.swift")]),
+        // Developer CLI to verify an adapter against a real router.
+        .executableTarget(name: "bandalf-probe", dependencies: ["RouterKit", "BandalfCore", "SecurityKit"]),
+        .testTarget(name: "BandalfCoreTests", dependencies: ["BandalfCore"]),
+        .testTarget(name: "RouterKitTests", dependencies: ["RouterKit"]),
+        .testTarget(name: "SecurityKitTests", dependencies: ["SecurityKit"]),
+        .testTarget(name: "BandalfStoreTests", dependencies: ["BandalfStore"]),
+    ]
+)

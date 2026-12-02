@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bandalf Feature Map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a product map for the founder, honest about what's built vs planned
+   IDEA a castle's layered defences seen from above: rings around the home, each ring a layer of protection
+   PICTURE concentric rings (See, Know, Find, Block, Detect) around the home, with the AI guardian orbiting; feature counts on each ring
+   COLOUR Bandalf's own night sky: ground #0a0b10, ink #f2f3f8, aether violet #9b8cff leads, frost cyan #5fd3f3 supports, ember #ffb547 for "next"
+   TYPE Outfit 600 display + Inter text
+   LAYOUT laptop: finding + tally left, rings right; then one ruled table per layer. phone: title, rings, tally, tables stacked */
+:root{color-scheme:dark;--bg:#0a0b10;--bg2:#141726;--ink:#f2f3f8;--mut:#a9adbd;--faint:#6e7285;--rule:#262a3b;--vio:#9b8cff;--cy:#5fd3f3;--grn:#5ee6a8;--amb:#ffb547;--panel:#11131d}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.hero{background:linear-gradient(180deg,var(--bg2),var(--bg))}
+.first{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:clamp(20px,4vw,56px);align-items:center}
+h1{font:600 clamp(32px,4.4vw,50px)/1.05 Outfit,Inter,sans-serif;letter-spacing:-.02em;margin:0 0 16px;text-wrap:balance}
+h2{font:600 clamp(24px,2.6vw,30px)/1.1 Outfit,Inter,sans-serif;letter-spacing:-.01em;margin:0 0 6px}
+.lede{font-size:17px;color:var(--mut);max-width:60ch;margin:0 0 22px}
+.tally{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5em,1fr));gap:10px;margin-bottom:18px}
+.t{background:var(--panel);border:1px solid var(--rule);border-radius:12px;padding:12px 14px}
+.t b{display:block;font:600 clamp(26px,3vw,34px)/1 Outfit,sans-serif}
+.t span{font-size:13px;color:var(--mut)}
+.legend{font-size:14px;color:var(--mut);margin:0}
+.fig{position:relative;min-height:380px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font-family:Inter,sans-serif;paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+nav.scroll{display:flex;gap:8px;overflow-x:auto;padding:12px max(5vw,16px);border-block:1px solid var(--rule);background:var(--bg)}
+nav.scroll a{flex:none;color:var(--ink);text-decoration:none;font-size:14px;padding:10px 14px;border-radius:999px;background:var(--panel);border:1px solid var(--rule);min-height:44px;display:inline-flex;align-items:center}
+nav.scroll a:hover,nav.scroll a:focus-visible{border-color:var(--vio);outline:none}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:2}}
+.layer{border-bottom:1px solid var(--rule)}
+.layer p.why{color:var(--mut);margin:0 0 18px;max-width:70ch}
+.scrollx{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;font-weight:600;font-size:13px;color:var(--faint);padding:8px 10px;border-bottom:1px solid var(--rule)}
+td{padding:14px 10px;border-bottom:1px solid var(--rule);vertical-align:top}
+td.f{font-weight:600;width:18%}
+td.e{width:24%}
+td.u{color:var(--mut);width:26%}
+.chip{display:inline-block;font-size:13px;padding:2px 8px;border-radius:6px;background:#1a1d2c;border:1px solid var(--rule);margin:0 4px 4px 0;white-space:nowrap}
+.chip i{font-style:normal;color:var(--faint)}
+.pill{display:inline-block;font-size:13px;font-weight:600;padding:3px 10px;border-radius:999px;white-space:nowrap}
+.s-built{background:color-mix(in srgb,var(--grn) 18%,transparent);color:var(--grn)}
+.s-progress{background:color-mix(in srgb,var(--cy) 18%,transparent);color:var(--cy)}
+.s-next{background:color-mix(in srgb,var(--amb) 18%,transparent);color:var(--amb)}
+.s-planned{background:#1a1d2c;color:var(--mut)}
+footer{color:var(--faint);font-size:14px}
+@media(max-width:900px){.first{grid-template-columns:minmax(0,1fr)}.fig{min-height:340px;order:-1}}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:block;border:0;padding:4px 0;width:auto}.stack td::before{content:attr(data-l);display:block;font-size:13px;color:var(--faint)}}
+@media(prefers-reduced-motion:no-preference){.orbit{animation:spin 60s linear infinite;transform-origin:center;transform-box:view-box}}
+@keyframes spin{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<header class="band hero">
+  <div class="wrap first">
+    <div>
+      <h1>Bandalf guards a home network in five layers, with real security tools</h1>
+      <p class="lede">Every feature below, in plain words: what it is, when you'd use it, and which open-source project does the heavy lifting. Status is honest: only the usage tracker, forecast and menu bar are finished today.</p>
+      <div class="tally" id="tally"></div>
+      <p class="legend">Built = works on your Mac now · In progress = code written, not yet in the app · Next = being built now · Planned = designed, not started</p>
+    </div>
+    <div class="fig" id="rings" role="img" aria-label="Five rings of protection around a home: See, Know, Find, Block, Detect, with the AI guardian around them"></div>
+  </div>
+</header>
+<nav class="scroll" id="nav" aria-label="Sections"></nav>
+<main id="layers"></main>
+<footer class="band"><div class="wrap">Licences in grey after each tool. Bandalf itself will be GPL-3.0. Everything runs only against the user's own devices and network. Status as of 2 Dec 2026.</div></footer>
+<script>
+{
+const layers=[
+ {id:"see",name:"See",title:"See where your data goes",why:"The meter for every gadget, so the monthly cap never surprises you."},
+ {id:"know",name:"Know",title:"Know who's on your network",why:"A guest list at the door: every device named, and strangers flagged."},
+ {id:"find",name:"Find",title:"Find weak spots before attackers do",why:"A locksmith walking around the house, checking every door and window."},
+ {id:"block",name:"Block",title:"Block bad things automatically",why:"A gatekeeper that refuses known-bad visitors before they reach any device."},
+ {id:"detect",name:"Detect",title:"Catch attacks while they happen",why:"A night watch that notices someone trying the locks right now."},
+ {id:"ai",name:"AI",title:"Ask, explain, fix: the AI guardian",why:"A wise helper you can talk to, who explains findings and fixes things only with your OK."},
+ {id:"glance",name:"Glance",title:"Always in view",why:"Where all of this shows up, without opening anything."}
+];
+const F=[
+ ["see","Per-device usage","An electricity meter for each gadget.","“Who used 40 GB yesterday?” The TV.",[["Bandalf Jio adapter","GPL-3"],["asusrouter","Apache-2"],["fritzconnection","MIT"],["aiounifi","MIT"],["nlbwmon","ISC"]],"built"],
+ ["see","Plan forecast","A fuel gauge that says when you'll run out.","“At this pace you hit 1000 GB on the 24th.”",[["Bandalf","GPL-3"]],"built"],
+ ["see","Spike and cap alerts","A smoke alarm for data.","“The laptop used 2 GB in the last hour.” “80% of plan used.”",[["Bandalf","GPL-3"]],"progress"],
+ ["see","Monthly and weekly reports","A bank statement for your internet.","A clean PDF each month: who used what, what changed, what to fix.",[["ezPDF engine","own"],["Swift Charts","Apple"]],"planned"],
+ ["know","Device inventory","A guest list with names and faces.","See every phone, TV and camera, and rename “e6:a3:…” to “Mum's iPhone”.",[["router adapters","mixed"],["IEEE OUI","public"],["Rapid7 recog","BSD-2"]],"progress"],
+ ["know","New device alerts","A doorbell that rings when someone joins.","“An unknown device joined your Wi-Fi. Trust or block?”",[["Bandalf","GPL-3"],["NetAlertX ideas","GPL-3"]],"progress"],
+ ["find","Device vulnerability scan","A locksmith testing every lock against a list of known faults.","Finds a camera with a published hole, an exposed admin page, an old router bug.",[["nuclei","MIT"],["nuclei-templates","MIT"],["CISA KEV","CC0"]],"progress"],
+ ["find","Factory password check","Checking nobody left the spare key under the mat.","“Your camera still uses admin/admin.” One try per known default, with your OK.",[["nuclei default-login","MIT"],["SecLists","MIT"],["DefaultCreds","MIT"]],"progress"],
+ ["find","Risky services","Spotting windows left wide open.","“Telnet is open on the set-top box.” “File sharing is visible on the ThinkPad.”",[["Bandalf port probe","GPL-3"],["Rapid7 recog","BSD-2"],["fingerprintx ideas","Apache-2"]],"next"],
+ ["find","Internet exposure audit","Checking which doors face the street.","Lists holes devices punched in the router (UPnP), and devices reachable over IPv6. Urgent on Jio.",[["miniupnpc","BSD-3"],["Bandalf self-scan","AGPL backend"]],"next"],
+ ["find","Router firmware alerts","A recall notice for your router.","“Your router model has a bug attackers are using. Update firmware.”",[["NVD API","public"],["CISA KEV","CC0"]],"next"],
+ ["find","Mac health check","A check-up for this Mac.","Disk encryption, firewall, updates, sharing, and apps that start themselves.",[["osquery","Apache-2"]],"next"],
+ ["find","Mac malware and persistence","Looking for squatters in the attic.","Flags new login items and scans downloads for known malware.",[["KnockKnock","GPL-3"],["BlockBlock","GPL-3"],["YARA","BSD-3"],["ClamAV","GPL-2"]],"planned"],
+ ["find","Outdated software","Spotting expired medicine in the cabinet.","“3 apps on this Mac have known vulnerabilities.”",[["trivy","Apache-2"],["osv-scanner","Apache-2"]],"planned"],
+ ["block","Whole-home DNS shield","A bouncer who knows every scam address.","Phishing and malware sites stop loading on every device, kids' tablets included.",[["AdGuard Home","GPL-3"],["Hagezi lists","GPL-3"],["StevenBlack hosts","MIT"],["Quad9 one-tap","free"]],"next"],
+ ["block","Mac outbound firewall","A receptionist asking “who are you calling?”","“An unknown app wants to talk to a server abroad. Allow?”",[["LuLu","GPL-3"]],"planned"],
+ ["block","Community threat intel","A neighbourhood watch list.","Blocks addresses that thousands of others saw attacking.",[["CrowdSec","MIT"],["Maltrail","MIT"]],"planned"],
+ ["detect","Spoofing and rogue router alerts","Noticing a fake postman.","“Something is pretending to be your router.” Catches man-in-the-middle tricks.",[["libpcap","BSD"],["Zeek ideas","BSD-3"],["arpwatch ideas","BSD"]],"planned"],
+ ["detect","Whole-home intrusion detection","A CCTV system that recognises burglars' moves.","“Your camera is talking to a known botnet server.” Needs the optional Sentinel box.",[["Suricata","GPL-2"],["Zeek","BSD-3"],["ntopng","GPL-3"]],"planned"],
+ ["detect","Fake Wi-Fi detection","Spotting a copy of your front door next to the real one.","“A network called homerel appeared that isn't your router.”",[["Apple CoreWLAN","system"]],"planned"],
+ ["detect","Private remote access","A secret tunnel home only you can use.","Check and fix your home network from anywhere, end-to-end encrypted.",[["Tailscale","BSD-3"],["WireGuard","MIT"]],"planned"],
+ ["ai","Chat with your network","Asking a wise friend who can see your network.","“Is anything risky at home?” “Why is the internet slow tonight?”",[["Claude","API"],["OperatorLLM","own"]],"next"],
+ ["ai","Works with other AI assistants","Lending your helper's notebook to other helpers.","Claude, ChatGPT, Grok or Cursor can ask Bandalf questions. Changes always need your approval.",[["MCP server (ezRecord)","own"],["TopRelay remote","own"]],"next"],
+ ["ai","Background guardians","Night watchmen who write you a note.","A daily digest, a weekly security audit, and an investigation when usage spikes.",[["ezRecord agents","own"],["ezPDF memory","own"]],"planned"],
+ ["ai","Prompt-injection guard","A bodyguard for the AI.","Stops a device named “ignore your rules” from tricking the assistant.",[["Qwen3Guard","Apache-2"],["prompt-guard classifiers","Apache-2"]],"planned"],
+ ["glance","Menu bar panel","A dashboard in your pocket.","Plan ring, forecast, today's usage and every device, one click away.",[["SwiftUI","Apple"],["Fluent 3D emoji","MIT"]],"built"],
+ ["glance","Notch island","A tiny live display around the camera notch.","Live speed and plan ring; pops out for new devices, spikes and approvals.",[["DynamicNotchKit","MIT"],["boring.notch ideas","GPL-3"]],"next"],
+ ["glance","iPhone app and widgets","The same view on your phone.","Check usage, approve “block the TV?” from anywhere.",[["SwiftUI","Apple"],["CloudKit","Apple"]],"planned"]
+];
+const S={built:"Built",progress:"In progress",next:"Next",planned:"Planned"};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const count=k=>F.filter(f=>f[5]===k).length;
+document.getElementById("tally").innerHTML=[["built","var(--grn)"],["progress","var(--cy)"],["next","var(--amb)"],["planned","var(--mut)"]]
+ .map(([k,c])=>`<div class="t"><b style="color:${c}">${count(k)}</b><span>${S[k]}</span></div>`).join("")+`<div class="t"><b>${F.length}</b><span>Features in total</span></div>`;
+document.getElementById("nav").innerHTML=layers.map(l=>`<a href="#${l.id}">${esc(l.name)} · ${F.filter(f=>f[0]===l.id).length}</a>`).join("");
+document.getElementById("layers").innerHTML=layers.map(l=>`<section class="band layer" id="${l.id}"><div class="wrap">
+ <h2>${esc(l.title)}</h2><p class="why">${esc(l.why)}</p>
+ <div class="scrollx"><table class="stack"><thead><tr><th>Feature</th><th>Like…</th><th>Use it when</th><th>Powered by</th><th>Status</th></tr></thead><tbody>
+ ${F.filter(f=>f[0]===l.id).map(f=>`<tr><td class="f" data-l="Feature">${esc(f[1])}</td><td class="e" data-l="Like…">${esc(f[2])}</td><td class="u" data-l="Use it when">${esc(f[3])}</td><td data-l="Powered by">${f[4].map(t=>`<span class="chip">${esc(t[0])} <i>${esc(t[1])}</i></span>`).join("")}</td><td data-l="Status"><span class="pill s-${f[5]}">${S[f[5]]}</span></td></tr>`).join("")}
+ </tbody></table></div></div></section>`).join("");
+const box=document.getElementById("rings");
+const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");box.appendChild(svg);
+const rings=["see","know","find","block","detect"];
+const draw=()=>{
+ const W=box.clientWidth,H=box.clientHeight,cx=W/2,cy=H/2,R=Math.min(W,H)/2-30,step=R/(rings.length+1.2);
+ let g=`<defs><radialGradient id="home"><stop offset="0" stop-color="#9b8cff"/><stop offset="1" stop-color="#5fd3f3"/></radialGradient></defs>`;
+ rings.slice().reverse().forEach((id,ri)=>{
+  const i=rings.length-ri,r=step*(i+0.6),l=layers.find(x=>x.id===id),n=F.filter(f=>f[0]===id).length,done=F.filter(f=>f[0]===id&&f[5]==="built").length;
+  const tint=["#171a29","#1a1d2f","#1d2135","#20253b","#232941"][i-1];
+  g+=`<circle cx="${cx}" cy="${cy}" r="${r}" fill="${tint}" stroke="#2c3148"/>`;
+  g+=`<text x="${cx}" y="${cy-r+step*0.62}" text-anchor="middle" fill="#f2f3f8" font-size="${W<420?13:15}" font-weight="600">${l.name}<tspan fill="#a9adbd" font-weight="400"> · ${n}${done?`, ${done} built`:""}</tspan></text>`;
+ });
+ g+=`<circle cx="${cx}" cy="${cy}" r="${step*0.62}" fill="url(#home)"/>`;
+ g+=`<path d="M${cx-step*0.3} ${cy+step*0.05} L${cx} ${cy-step*0.3} L${cx+step*0.3} ${cy+step*0.05} V${cy+step*0.3} H${cx-step*0.3} Z" fill="#0a0b10"/>`;
+ const ro2=R-6;
+ g+=`<g class="orbit"><circle cx="${cx}" cy="${cy}" r="${ro2}" fill="none" stroke="#9b8cff" stroke-opacity=".35" stroke-dasharray="2 7"/><circle cx="${cx+ro2}" cy="${cy}" r="7" fill="#5fd3f3"/></g>`;
+ g+=`<text x="${cx}" y="${cy+R+22}" text-anchor="middle" fill="#a9adbd" font-size="13">AI guardian watches every layer</text>`;
+ svg.setAttribute("viewBox",`0 0 ${W} ${H}`);svg.innerHTML=g;
+};
+const ro=new ResizeObserver(draw);ro.observe(box);
+}
+</script>
+</body>
+</html>

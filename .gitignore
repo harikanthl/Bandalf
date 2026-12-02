@@ -1,0 +1,20 @@
+# Xcode
+xcuserdata/
+*.xcuserstate
+DerivedData/
+build/
+# SwiftPM
+.build/
+.swiftpm/
+Package.resolved.orig
+# macOS
+.DS_Store
+# Secrets — never commit
+*.env
+.env*
+.dev.vars
+*.p8
+*.p12
+*.mobileprovision
+*.provisionprofile
+notarize-env.sh

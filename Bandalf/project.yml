@@ -1,0 +1,95 @@
+# Bandalf — XcodeGen spec. This file is the source of truth for the Xcode project:
+# edit it, then run `xcodegen generate` (Bandalf.xcodeproj is regenerated, so don't hand-edit it).
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Bandalf
+options:
+  bundleIdPrefix: com.harikanthlingutla
+  deploymentTarget:
+    macOS: "26.0"
+    iOS: "26.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+
+settings:
+  base:
+    DEVELOPMENT_TEAM: 2F5YSX6AK6
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    GENERATE_INFOPLIST_FILE: YES
+    INFOPLIST_KEY_CFBundleDisplayName: Bandalf
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+
+packages:
+  BandalfKit:
+    path: Packages/BandalfKit
+
+targets:
+  # The hub: menu bar + notch, polls the router, runs checks and the MCP server.
+  # Shipped outside the Mac App Store (Developer ID + notarized), so no sandbox.
+  BandalfMac:
+    type: application
+    platform: macOS
+    sources: [Mac]
+    dependencies:
+      - package: BandalfKit
+        product: BandalfCore
+      - package: BandalfKit
+        product: RouterKit
+      - package: BandalfKit
+        product: SecurityKit
+      - package: BandalfKit
+        product: BandalfStore
+    settings:
+      base:
+        PRODUCT_NAME: Bandalf
+        PRODUCT_BUNDLE_IDENTIFIER: com.harikanthlingutla.Bandalf.Mac
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: YES
+        INFOPLIST_KEY_LSUIElement: YES
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Bandalf talks to your router and finds the devices on your home network so it can show who is using your data and keep them safe."
+        INFOPLIST_KEY_NSHumanReadableCopyright: "Bandalf is free software, licensed under the GNU GPL v3 or later."
+
+  # The viewer: dashboards, alerts, approvals. App Store, so keep third-party GPL code out of this target.
+  BandalfiOS:
+    type: application
+    platform: iOS
+    sources: [iOS]
+    dependencies:
+      - package: BandalfKit
+        product: BandalfCore
+    settings:
+      base:
+        PRODUCT_NAME: Bandalf
+        PRODUCT_BUNDLE_IDENTIFIER: com.harikanthlingutla.Bandalf
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Bandalf finds your Mac hub on your home network to show live usage."
+
+schemes:
+  BandalfMac:
+    build:
+      targets:
+        BandalfMac: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+  BandalfiOS:
+    build:
+      targets:
+        BandalfiOS: all
+    run:
+      config: Debug

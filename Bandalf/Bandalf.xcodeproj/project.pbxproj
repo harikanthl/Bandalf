@@ -1,0 +1,638 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0CA8F9F9F07A2E1C29BD0983 /* BandalfStore in Frameworks */ = {isa = PBXBuildFile; productRef = CDFB52F8249D904E351F4871 /* BandalfStore */; };
+		0DB0D9EA0D7580F1C11CE8DA /* AlertCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45CAB55EB049F9CC96A3D49B /* AlertCenter.swift */; };
+		11B812C196AD05A8C916FEF3 /* Monitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E757E79F5256BB5C3A31F0 /* Monitor.swift */; };
+		2DBC18050E369A2310BB3AE3 /* BandalfTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ABE1E550BC0972A3A987C47 /* BandalfTools.swift */; };
+		302897B1166B6DD62AB4E210 /* RouterKit in Frameworks */ = {isa = PBXBuildFile; productRef = B8CE67155EF955EAE0DD6DB4 /* RouterKit */; };
+		38FB4CE4FADAB9F63D5BBF52 /* BandalfMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 915DB65264C106F44CDE6E52 /* BandalfMacApp.swift */; };
+		3E9109D0BBAB040FFFEA0948 /* BandalfCore in Frameworks */ = {isa = PBXBuildFile; productRef = ED34D6798B13AE73F013727C /* BandalfCore */; };
+		577205909FC2321001401E70 /* ToolRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EFFD9C4887DF3D04604A94A /* ToolRegistry.swift */; };
+		587C9BF92CCD63A64FA35EB9 /* SecurityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98A2E987003B2CD3D19CDF0B /* SecurityViews.swift */; };
+		58D8384B0A2C61F3E70F54EE /* Item.swift in Sources */ = {isa = PBXBuildFile; fileRef = 292929A0765C00EDCBD08538 /* Item.swift */; };
+		5BC133DF996B1E90AA306433 /* BandalfApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B326FA53959E677268254B1A /* BandalfApp.swift */; };
+		696A214038ED5AAFA889B318 /* SetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 892AEC0C7CE28E36B881DAF7 /* SetupView.swift */; };
+		6D7E91BBA5F0DDA78C6F35B0 /* BandalfCore in Frameworks */ = {isa = PBXBuildFile; productRef = 6D18FE6858692DE3AC65893B /* BandalfCore */; };
+		71E415204A1EA6B0AC757CA2 /* SecurityCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF5585409CCF4B7E2394C89D /* SecurityCenter.swift */; };
+		8B26883B5193541B275A4382 /* AssistantsSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5294BA25A5C7106513D3C868 /* AssistantsSettings.swift */; };
+		9D13634825478034AF434F7F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CD65AE291F117C74A3C06129 /* Assets.xcassets */; };
+		A6E63334FD61D352EF40AA8C /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CEE22EA49E26FCD0F72F304 /* Theme.swift */; };
+		A74DD1FA41205AEB76200EA5 /* SecurityKit in Frameworks */ = {isa = PBXBuildFile; productRef = 53D87C52FCB28D4B53C4171E /* SecurityKit */; };
+		B052BA587DC4E89E57BD4D39 /* AgentApprovals.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC1B3E77DCCD534F0B98CBCF /* AgentApprovals.swift */; };
+		B47233C338BBE20B62641449 /* MainWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDB97F7EBA3274C48A95594C /* MainWindow.swift */; };
+		B66F0E2FA21D6B209E6F9BC3 /* Mascot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9985370A61D2FC9DD2500BD0 /* Mascot.swift */; };
+		C6DCA48816A5FFA4BCF9E55B /* Services.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D2C1FBAF9DD234B0CCCC990 /* Services.swift */; };
+		D0D028CEFA738D662813846F /* MenuPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D71FD18CD0335E6E2855040 /* MenuPanel.swift */; };
+		D669DE43AB64B49018C33B80 /* NetworkMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAFE0C9F3F923E21911EA89D /* NetworkMap.swift */; };
+		D969D18A645D421800015206 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA8024F474EF93B25479B0AE /* ContentView.swift */; };
+		E131F8015B6B6BCABDD69EC9 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1C776370BE53D32CEA4C4175 /* Assets.xcassets */; };
+		E9037AC2163794207BBF52D5 /* QuotaRing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D237ACFFD785C0397D7C1C4 /* QuotaRing.swift */; };
+		F20BCB3C0D2F204EBE7E9E4C /* Fluent.swift in Sources */ = {isa = PBXBuildFile; fileRef = B506E0651E3A358DBCCA9C7B /* Fluent.swift */; };
+		F657C39D22AAE98DCE0BC258 /* AgentServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9850B007C80DF535F7020CE0 /* AgentServer.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		1C776370BE53D32CEA4C4175 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		1D237ACFFD785C0397D7C1C4 /* QuotaRing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaRing.swift; sourceTree = "<group>"; };
+		292929A0765C00EDCBD08538 /* Item.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item.swift; sourceTree = "<group>"; };
+		2EFFD9C4887DF3D04604A94A /* ToolRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolRegistry.swift; sourceTree = "<group>"; };
+		45CAB55EB049F9CC96A3D49B /* AlertCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertCenter.swift; sourceTree = "<group>"; };
+		4D4E3D5E096E38C2BC641C5D /* BandalfMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BandalfMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5294BA25A5C7106513D3C868 /* AssistantsSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantsSettings.swift; sourceTree = "<group>"; };
+		662A16F6903CCEBF5F75EAB8 /* BandalfiOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = BandalfiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		6D71FD18CD0335E6E2855040 /* MenuPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuPanel.swift; sourceTree = "<group>"; };
+		7B501E0C4C03F78D2BAD3682 /* BandalfKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BandalfKit; path = Packages/BandalfKit; sourceTree = SOURCE_ROOT; };
+		892AEC0C7CE28E36B881DAF7 /* SetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupView.swift; sourceTree = "<group>"; };
+		915DB65264C106F44CDE6E52 /* BandalfMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BandalfMacApp.swift; sourceTree = "<group>"; };
+		9850B007C80DF535F7020CE0 /* AgentServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentServer.swift; sourceTree = "<group>"; };
+		98A2E987003B2CD3D19CDF0B /* SecurityViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecurityViews.swift; sourceTree = "<group>"; };
+		9985370A61D2FC9DD2500BD0 /* Mascot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Mascot.swift; sourceTree = "<group>"; };
+		9ABE1E550BC0972A3A987C47 /* BandalfTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BandalfTools.swift; sourceTree = "<group>"; };
+		9CEE22EA49E26FCD0F72F304 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		9D2C1FBAF9DD234B0CCCC990 /* Services.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services.swift; sourceTree = "<group>"; };
+		A6E757E79F5256BB5C3A31F0 /* Monitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Monitor.swift; sourceTree = "<group>"; };
+		AA8024F474EF93B25479B0AE /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		AAFE0C9F3F923E21911EA89D /* NetworkMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkMap.swift; sourceTree = "<group>"; };
+		AC1B3E77DCCD534F0B98CBCF /* AgentApprovals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentApprovals.swift; sourceTree = "<group>"; };
+		B326FA53959E677268254B1A /* BandalfApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BandalfApp.swift; sourceTree = "<group>"; };
+		B506E0651E3A358DBCCA9C7B /* Fluent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fluent.swift; sourceTree = "<group>"; };
+		CD65AE291F117C74A3C06129 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		CDB97F7EBA3274C48A95594C /* MainWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindow.swift; sourceTree = "<group>"; };
+		DF5585409CCF4B7E2394C89D /* SecurityCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecurityCenter.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		30CF9E0D9A441BCB08F9B5C3 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6D7E91BBA5F0DDA78C6F35B0 /* BandalfCore in Frameworks */,
+				302897B1166B6DD62AB4E210 /* RouterKit in Frameworks */,
+				A74DD1FA41205AEB76200EA5 /* SecurityKit in Frameworks */,
+				0CA8F9F9F07A2E1C29BD0983 /* BandalfStore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3C244D377E9FF1ABE8BBE9C2 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3E9109D0BBAB040FFFEA0948 /* BandalfCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		33114911B148ED3C464AA66A /* Design */ = {
+			isa = PBXGroup;
+			children = (
+				B506E0651E3A358DBCCA9C7B /* Fluent.swift */,
+				9985370A61D2FC9DD2500BD0 /* Mascot.swift */,
+				9CEE22EA49E26FCD0F72F304 /* Theme.swift */,
+			);
+			path = Design;
+			sourceTree = "<group>";
+		};
+		4A1F9C6FD65053BC0A0138FB /* Model */ = {
+			isa = PBXGroup;
+			children = (
+				45CAB55EB049F9CC96A3D49B /* AlertCenter.swift */,
+				A6E757E79F5256BB5C3A31F0 /* Monitor.swift */,
+				DF5585409CCF4B7E2394C89D /* SecurityCenter.swift */,
+			);
+			path = Model;
+			sourceTree = "<group>";
+		};
+		6051A8D19D22515F9EE03AD9 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				CD65AE291F117C74A3C06129 /* Assets.xcassets */,
+				B326FA53959E677268254B1A /* BandalfApp.swift */,
+				AA8024F474EF93B25479B0AE /* ContentView.swift */,
+				292929A0765C00EDCBD08538 /* Item.swift */,
+			);
+			path = iOS;
+			sourceTree = "<group>";
+		};
+		636F13A46FAE7C1A944763C3 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				662A16F6903CCEBF5F75EAB8 /* BandalfiOS.app */,
+				4D4E3D5E096E38C2BC641C5D /* BandalfMac.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		7C7B83AAEF5E36EFBFCCA127 = {
+			isa = PBXGroup;
+			children = (
+				6051A8D19D22515F9EE03AD9 /* iOS */,
+				B1652F80512CDB00CFFE2DA9 /* Mac */,
+				D9210F5078637B251A3A9421 /* Packages */,
+				636F13A46FAE7C1A944763C3 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A1D45A9380919014E3202C17 /* Agents */ = {
+			isa = PBXGroup;
+			children = (
+				AC1B3E77DCCD534F0B98CBCF /* AgentApprovals.swift */,
+				9850B007C80DF535F7020CE0 /* AgentServer.swift */,
+				9ABE1E550BC0972A3A987C47 /* BandalfTools.swift */,
+				2EFFD9C4887DF3D04604A94A /* ToolRegistry.swift */,
+			);
+			path = Agents;
+			sourceTree = "<group>";
+		};
+		B1652F80512CDB00CFFE2DA9 /* Mac */ = {
+			isa = PBXGroup;
+			children = (
+				1C776370BE53D32CEA4C4175 /* Assets.xcassets */,
+				915DB65264C106F44CDE6E52 /* BandalfMacApp.swift */,
+				A1D45A9380919014E3202C17 /* Agents */,
+				33114911B148ED3C464AA66A /* Design */,
+				4A1F9C6FD65053BC0A0138FB /* Model */,
+				D10FCCC2477465DCCD01385D /* Services */,
+				C6922B25BD9FD5E0BAE3A1EA /* Views */,
+			);
+			path = Mac;
+			sourceTree = "<group>";
+		};
+		C6922B25BD9FD5E0BAE3A1EA /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				5294BA25A5C7106513D3C868 /* AssistantsSettings.swift */,
+				CDB97F7EBA3274C48A95594C /* MainWindow.swift */,
+				6D71FD18CD0335E6E2855040 /* MenuPanel.swift */,
+				AAFE0C9F3F923E21911EA89D /* NetworkMap.swift */,
+				1D237ACFFD785C0397D7C1C4 /* QuotaRing.swift */,
+				98A2E987003B2CD3D19CDF0B /* SecurityViews.swift */,
+				892AEC0C7CE28E36B881DAF7 /* SetupView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		D10FCCC2477465DCCD01385D /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				9D2C1FBAF9DD234B0CCCC990 /* Services.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		D9210F5078637B251A3A9421 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				7B501E0C4C03F78D2BAD3682 /* BandalfKit */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		64F3E7DE6868654DF242FD21 /* BandalfMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3832DD46B79B5DBAC1E50429 /* Build configuration list for PBXNativeTarget "BandalfMac" */;
+			buildPhases = (
+				242E2E0547B3CB4B05E733E2 /* Sources */,
+				7A872D3B3D45648D34E62EC2 /* Resources */,
+				30CF9E0D9A441BCB08F9B5C3 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BandalfMac;
+			packageProductDependencies = (
+				6D18FE6858692DE3AC65893B /* BandalfCore */,
+				B8CE67155EF955EAE0DD6DB4 /* RouterKit */,
+				53D87C52FCB28D4B53C4171E /* SecurityKit */,
+				CDFB52F8249D904E351F4871 /* BandalfStore */,
+			);
+			productName = BandalfMac;
+			productReference = 4D4E3D5E096E38C2BC641C5D /* BandalfMac.app */;
+			productType = "com.apple.product-type.application";
+		};
+		94C07820DB587C05FD13F5D7 /* BandalfiOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1B5E37B810F07D786A4E55C5 /* Build configuration list for PBXNativeTarget "BandalfiOS" */;
+			buildPhases = (
+				DE63D3D57690A41C9A26697B /* Sources */,
+				17C3DD4118D45B03A6808FFD /* Resources */,
+				3C244D377E9FF1ABE8BBE9C2 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BandalfiOS;
+			packageProductDependencies = (
+				ED34D6798B13AE73F013727C /* BandalfCore */,
+			);
+			productName = BandalfiOS;
+			productReference = 662A16F6903CCEBF5F75EAB8 /* BandalfiOS.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		E5ABB7F0890954A0B5700AA3 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					64F3E7DE6868654DF242FD21 = {
+						DevelopmentTeam = 2F5YSX6AK6;
+						ProvisioningStyle = Automatic;
+					};
+					94C07820DB587C05FD13F5D7 = {
+						DevelopmentTeam = 2F5YSX6AK6;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 9D816AF35BC8D284C992CE4F /* Build configuration list for PBXProject "Bandalf" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 7C7B83AAEF5E36EFBFCCA127;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				215F49ABF5E45D56B857F535 /* XCLocalSwiftPackageReference "Packages/BandalfKit" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 636F13A46FAE7C1A944763C3 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				64F3E7DE6868654DF242FD21 /* BandalfMac */,
+				94C07820DB587C05FD13F5D7 /* BandalfiOS */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		17C3DD4118D45B03A6808FFD /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9D13634825478034AF434F7F /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7A872D3B3D45648D34E62EC2 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E131F8015B6B6BCABDD69EC9 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		242E2E0547B3CB4B05E733E2 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B052BA587DC4E89E57BD4D39 /* AgentApprovals.swift in Sources */,
+				F657C39D22AAE98DCE0BC258 /* AgentServer.swift in Sources */,
+				0DB0D9EA0D7580F1C11CE8DA /* AlertCenter.swift in Sources */,
+				8B26883B5193541B275A4382 /* AssistantsSettings.swift in Sources */,
+				38FB4CE4FADAB9F63D5BBF52 /* BandalfMacApp.swift in Sources */,
+				2DBC18050E369A2310BB3AE3 /* BandalfTools.swift in Sources */,
+				F20BCB3C0D2F204EBE7E9E4C /* Fluent.swift in Sources */,
+				B47233C338BBE20B62641449 /* MainWindow.swift in Sources */,
+				B66F0E2FA21D6B209E6F9BC3 /* Mascot.swift in Sources */,
+				D0D028CEFA738D662813846F /* MenuPanel.swift in Sources */,
+				11B812C196AD05A8C916FEF3 /* Monitor.swift in Sources */,
+				D669DE43AB64B49018C33B80 /* NetworkMap.swift in Sources */,
+				E9037AC2163794207BBF52D5 /* QuotaRing.swift in Sources */,
+				71E415204A1EA6B0AC757CA2 /* SecurityCenter.swift in Sources */,
+				587C9BF92CCD63A64FA35EB9 /* SecurityViews.swift in Sources */,
+				C6DCA48816A5FFA4BCF9E55B /* Services.swift in Sources */,
+				696A214038ED5AAFA889B318 /* SetupView.swift in Sources */,
+				A6E63334FD61D352EF40AA8C /* Theme.swift in Sources */,
+				577205909FC2321001401E70 /* ToolRegistry.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DE63D3D57690A41C9A26697B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5BC133DF996B1E90AA306433 /* BandalfApp.swift in Sources */,
+				D969D18A645D421800015206 /* ContentView.swift in Sources */,
+				58D8384B0A2C61F3E70F54EE /* Item.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		00D37A9D0883BF86CDEDFFC8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = 2F5YSX6AK6;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Bandalf;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		04C7C28A1CB46078B3036900 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = 2F5YSX6AK6;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Bandalf;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		9AC33FE059211B11D5618415 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Bandalf finds your Mac hub on your home network to show live usage.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.harikanthlingutla.Bandalf;
+				PRODUCT_NAME = Bandalf;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		9F0B344729AB80C06B5715B4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Bandalf finds your Mac hub on your home network to show live usage.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.harikanthlingutla.Bandalf;
+				PRODUCT_NAME = Bandalf;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		C9154D5DC4E1D0E5FF12B247 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "Bandalf is free software, licensed under the GNU GPL v3 or later.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Bandalf talks to your router and finds the devices on your home network so it can show who is using your data and keep them safe.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.harikanthlingutla.Bandalf.Mac;
+				PRODUCT_NAME = Bandalf;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		EDDA85E22CC787B06DD01887 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "Bandalf is free software, licensed under the GNU GPL v3 or later.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Bandalf talks to your router and finds the devices on your home network so it can show who is using your data and keep them safe.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.harikanthlingutla.Bandalf.Mac;
+				PRODUCT_NAME = Bandalf;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1B5E37B810F07D786A4E55C5 /* Build configuration list for PBXNativeTarget "BandalfiOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9AC33FE059211B11D5618415 /* Debug */,
+				9F0B344729AB80C06B5715B4 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		3832DD46B79B5DBAC1E50429 /* Build configuration list for PBXNativeTarget "BandalfMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EDDA85E22CC787B06DD01887 /* Debug */,
+				C9154D5DC4E1D0E5FF12B247 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		9D816AF35BC8D284C992CE4F /* Build configuration list for PBXProject "Bandalf" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00D37A9D0883BF86CDEDFFC8 /* Debug */,
+				04C7C28A1CB46078B3036900 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		215F49ABF5E45D56B857F535 /* XCLocalSwiftPackageReference "Packages/BandalfKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/BandalfKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		53D87C52FCB28D4B53C4171E /* SecurityKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SecurityKit;
+		};
+		6D18FE6858692DE3AC65893B /* BandalfCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = BandalfCore;
+		};
+		B8CE67155EF955EAE0DD6DB4 /* RouterKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RouterKit;
+		};
+		CDFB52F8249D904E351F4871 /* BandalfStore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = BandalfStore;
+		};
+		ED34D6798B13AE73F013727C /* BandalfCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = BandalfCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = E5ABB7F0890954A0B5700AA3 /* Project object */;
+}

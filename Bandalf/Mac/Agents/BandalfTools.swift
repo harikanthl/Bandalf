@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The tools themselves. Read-only ones answer from what the Monitor and SecurityCenter already hold (plus small
+// SQLite aggregates); the two that change something (a scan that probes every device, a rename) need the person's
+// yes when an outside agent asks.
+//
+// Privacy: a device's MAC address never leaves through these tools. Agents get a short id derived from it
+// (`d-` + 10 hex of its SHA-256), stable across calls, which they pass back to name the device.
+
+import BandalfCore
+import CryptoKit
+import Foundation
+import SecurityKit
+
+extension ToolRegistry {
+    func bandalfTools() -> [AgentTool] {
+        [
+            AgentTool(name: "router_status", title: "Router status",
+                      description: "Is Bandalf connected to the router, when it last read it, which plan it tracks, and how many devices are online.",
+                      readOnly: true) { [unowned self] _ in routerStatus() },
+
+            AgentTool(name: "quota_status", title: "Data plan status",
+                      description: "This billing cycle's usage against the plan's cap: used, cap, percent, days left, and the forecast (projected total, when the cap would be reached at the current pace, status on_track / watch / over).",
+                      readOnly: true) { [unowned self] _ in quotaStatus() },
+
+            AgentTool(name: "list_devices", title: "List devices",
+                      description: "Every device Bandalf has seen, busiest first: id, name, online, wired, metered, IPv4 address, and today's and this cycle's download/upload in bytes.",
+                      properties: ["online_only": ["type": "boolean", "description": "Only devices online right now."]],
+                      readOnly: true) { [unowned self] args in listDevices(onlineOnly: args["online_only"] as? Bool ?? false) },
+
+            AgentTool(name: "get_usage", title: "Get usage",
+                      description: "Bytes downloaded and uploaded over a period, for the whole household or one device. Without `device`, also the per-device breakdown.",
+                      properties: ["period": Self.period, "from": Self.from, "to": Self.to, "device": Schema.device],
+                      readOnly: true) { [unowned self] args in try usage(args) },
+
+            AgentTool(name: "usage_series", title: "Usage over time",
+                      description: "Usage in hourly or daily buckets over a period (household or one device), for spotting when data was used. At most 200 buckets.",
+                      properties: ["period": Self.period, "from": Self.from, "to": Self.to, "device": Schema.device,
+                                   "step": Schema.string("Bucket size (default: hour for periods up to 2 days, else day).", enum: ["hour", "day"])],
+                      readOnly: true) { [unowned self] args in try series(args) },
+
+            AgentTool(name: "list_findings", title: "List security findings",
+                      description: "Open security findings from the last scans, worst first (an actively exploited vulnerability counts as critical), plus whether a scan is running and when the last one ran.",
+                      properties: ["min_severity": Schema.string("Leave out lower ones (default: info, i.e. all).", enum: ["info", "low", "medium", "high", "critical"])],
+                      readOnly: true) { [unowned self] args in listFindings(min: JSON.string(args, "min_severity")) },
+
+            AgentTool(name: "explain_finding", title: "Explain a finding",
+                      description: "One finding in full: what it means in plain words, how to fix it, evidence, CVEs, whether attackers are using it now (CISA KEV), and references.",
+                      properties: ["id": Schema.string("The finding's id from list_findings.")], required: ["id"],
+                      readOnly: true) { [unowned self] args in try explainFinding(JSON.string(args, "id") ?? "") },
+
+            AgentTool(name: "run_security_scan", title: "Run a security scan",
+                      description: "Scan the home network now: this Mac (osquery), every device for risky open services, UPnP and IPv6 exposure, quantum readiness, and known vulnerabilities (nuclei). Probes devices on the person's own network only. Takes a few minutes: returns at once; read list_findings afterwards. The person approves it on their Mac.",
+                      confirm: true) { [unowned self] _ in startScan() },
+
+            AgentTool(name: "rename_device", title: "Rename a device",
+                      description: "Give a device a friendly name the person will recognise (\"Mum's iPad\"). An empty name goes back to the device's own. The person approves it on their Mac.",
+                      properties: ["device": Schema.device, "name": Schema.string("The new name, up to 40 characters; empty to reset.")],
+                      required: ["device", "name"], confirm: true) { [unowned self] args in try rename(args) },
+
+            AgentTool(name: "recent_alerts", title: "Recent alerts",
+                      description: "The alerts Bandalf showed recently (new devices, usage spikes, plan thresholds, new security findings), newest first.",
+                      readOnly: true) { [unowned self] _ in
+                          alerts.recent.map { ["title": $0.title, "body": $0.body, "at": $0.at.ISO8601Format()] }
+                      },
+        ]
+    }
+
+    // MARK: Arguments
+
+    static let period = Schema.string("Which period (default: cycle). custom needs from and to.",
+                                      enum: ["today", "cycle", "last_24h", "last_7d", "last_30d", "custom"])
+    static let from = Schema.string("custom period: start, ISO 8601 (2026-12-01 or 2026-12-01T09:00:00+05:30).")
+    static let to = Schema.string("custom period: end, ISO 8601.")
+
+    /// A short, stable id for a device that doesn't reveal its MAC.
+    static func publicID(_ id: DeviceID) -> String {
+        let digest = SHA256.hash(data: Data(id.mac.utf8))
+        return "d-" + digest.prefix(5).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func row(for reference: String) throws -> Monitor.Row {
+        let rows = monitor.rows
+        if let r = rows.first(where: { Self.publicID($0.id) == reference }) { return r }
+        let named = rows.filter { $0.name.localizedCaseInsensitiveCompare(reference) == .orderedSame }
+        if named.count == 1 { return named[0] }
+        if named.count > 1 { throw ToolError("More than one device is called \"\(reference)\": pass its id from list_devices.") }
+        throw ToolError("No device \"\(reference)\". list_devices shows the ids and names.")
+    }
+
+    func interval(_ args: [String: Any]) throws -> (DateInterval, String) {
+        let now = Date.now
+        switch JSON.string(args, "period") ?? "cycle" {
+        case "today": return (monitor.todayPeriod, "today")
+        case "cycle": return (monitor.cyclePeriod, "cycle")
+        case "last_24h": return (DateInterval(start: now.addingTimeInterval(-86_400), end: now), "last_24h")
+        case "last_7d": return (DateInterval(start: now.addingTimeInterval(-7 * 86_400), end: now), "last_7d")
+        case "last_30d": return (DateInterval(start: now.addingTimeInterval(-30 * 86_400), end: now), "last_30d")
+        case "custom":
+            guard let a = JSON.string(args, "from").flatMap(Self.date), let b = JSON.string(args, "to").flatMap(Self.date) else {
+                throw ToolError("A custom period needs `from` and `to` as ISO 8601 dates or times.")
+            }
+            guard a < b else { throw ToolError("`from` must be before `to`.") }
+            return (DateInterval(start: a, end: b), "custom")
+        case let other: throw ToolError("Unknown period \(other): use today, cycle, last_24h, last_7d, last_30d or custom.")
+        }
+    }
+
+    static func date(_ s: String) -> Date? {
+        if let d = try? Date(s, strategy: .iso8601) { return d }
+        // A bare day: midnight local time.
+        if let d = try? Date(s, strategy: Date.ISO8601FormatStyle(timeZone: .current).year().month().day()) { return d }
+        return nil
+    }
+
+    static func bytes(_ c: ByteCounters) -> [String: Any] {
+        ["download": c.download, "upload": c.upload, "total": c.total, "total_readable": Format.bytes(c.total)]
+    }
+
+    static func span(_ i: DateInterval) -> [String: Any] { ["from": i.start.ISO8601Format(), "to": i.end.ISO8601Format()] }
+
+    // MARK: Handlers
+
+    private func routerStatus() -> [String: Any] {
+        let phase: String
+        var problem: String?
+        switch monitor.phase {
+        case .needsSetup: phase = "not_set_up"
+        case .connecting: phase = "connecting"
+        case .live: phase = "connected"
+        case .failed(let why): phase = "failed"; problem = why
+        }
+        var out: [String: Any] = [
+            "router": "Jio AirFiber", "address": monitor.config.host, "status": phase,
+            "devices_known": monitor.rows.count, "devices_online": monitor.rows.filter(\.isOnline).count,
+            "poll_every_seconds": 60,
+            "plan": ["cap_gb": monitor.config.capGB > 0 ? monitor.config.capGB as Any : "unlimited", "cycle_start_day": monitor.config.cycleStartDay],
+        ]
+        if let problem { out["problem"] = problem }
+        if let last = monitor.lastUpdate { out["last_update"] = last.ISO8601Format() }
+        return out
+    }
+
+    private func quotaStatus() -> [String: Any] {
+        let cycle = monitor.cyclePeriod
+        let f = monitor.forecast
+        let status = switch f.status { case .onTrack: "on_track"; case .watch: "watch"; case .over: "over" }
+        let daysLeft = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: .now), to: cycle.end).day ?? 0
+        var out: [String: Any] = [
+            "cycle": Self.span(cycle), "days_left": daysLeft,
+            "used": Self.bytes(monitor.cycleTotal), "today": Self.bytes(monitor.todayTotal),
+            "projected_total": f.projectedTotal, "projected_total_readable": Format.bytes(f.projectedTotal),
+            "status": status,
+        ]
+        if let cap = monitor.config.cycle.capBytes {
+            out["cap"] = cap
+            out["cap_readable"] = Format.bytes(cap)
+            // NSDecimalNumber: JSON shows 0.3, not 0.29999999999999999.
+            out["percent_used"] = NSDecimalNumber(string: String(format: "%.1f", (f.fractionOfCapUsed ?? 0) * 100))
+            out["left"] = cap > monitor.cycleTotal.total ? cap - monitor.cycleTotal.total : 0
+        } else {
+            out["cap"] = "unlimited"
+        }
+        if let reach = f.capReachedAt { out["cap_reached_at"] = reach.ISO8601Format() }
+        if monitor.hasUnmeasuredDevices { out["note"] = "Wired devices aren't metered per device by this router; household totals may be low." }
+        return out
+    }
+
+    private func device(_ r: Monitor.Row) -> [String: Any] {
+        var d: [String: Any] = ["id": Self.publicID(r.id), "name": r.name, "online": r.isOnline, "wired": r.isWired,
+                                "metered": r.isMeasured, "today": Self.bytes(r.today), "cycle": Self.bytes(r.cycle),
+                                "private_address": r.id.isPrivateAddress]
+        if let ip = r.ipv4 { d["ipv4"] = ip }
+        return d
+    }
+
+    private func listDevices(onlineOnly: Bool) -> [String: Any] {
+        let rows = monitor.rows.filter { !onlineOnly || $0.isOnline }
+        return ["devices": rows.map(device), "count": rows.count]
+    }
+
+    private func usage(_ args: [String: Any]) throws -> [String: Any] {
+        let (span, name) = try interval(args)
+        if let ref = JSON.string(args, "device") {
+            let r = try row(for: ref)
+            let byDevice = try monitor.store.usageByDevice(in: span)
+            return ["period": name, "span": Self.span(span), "device": ["id": Self.publicID(r.id), "name": r.name],
+                    "usage": Self.bytes(byDevice[r.id] ?? .zero)]
+        }
+        let byDevice = try monitor.store.usageByDevice(in: span)
+        let names = Dictionary(uniqueKeysWithValues: monitor.rows.map { ($0.id, $0.name) })
+        let breakdown = byDevice.filter { $0.value.total > 0 }.sorted { $0.value.total > $1.value.total }.map { id, c in
+            ["id": Self.publicID(id), "name": names[id] ?? "Unknown device", "usage": Self.bytes(c)] as [String: Any]
+        }
+        return ["period": name, "span": Self.span(span), "household": Self.bytes(byDevice.values.reduce(.zero, +)), "by_device": breakdown]
+    }
+
+    private func series(_ args: [String: Any]) throws -> [String: Any] {
+        let (span, name) = try interval(args)
+        let step: TimeInterval = switch JSON.string(args, "step") {
+        case "hour": 3600
+        case "day": 86_400
+        default: span.duration <= 2 * 86_400 ? 3600 : 86_400
+        }
+        guard span.duration / step <= 200 else {
+            throw ToolError("That's more than 200 buckets: use step day, or a shorter period.")
+        }
+        var device: [String: Any]?
+        var id: DeviceID?
+        if let ref = JSON.string(args, "device") {
+            let r = try row(for: ref)
+            id = r.id
+            device = ["id": Self.publicID(r.id), "name": r.name]
+        }
+        let points = monitor.series(in: span, step: step, device: id).map { p -> [String: Any] in
+            ["start": p.start.ISO8601Format(), "download": p.bytes.download, "upload": p.bytes.upload]
+        }
+        var out: [String: Any] = ["period": name, "span": Self.span(span), "step": step == 3600 ? "hour" : "day", "points": points]
+        if let device { out["device"] = device }
+        return out
+    }
+
+    private static func severityName(_ s: Severity) -> String {
+        switch s { case .info: "info"; case .low: "low"; case .medium: "medium"; case .high: "high"; case .critical: "critical" }
+    }
+
+    private func listFindings(min: String?) -> [String: Any] {
+        let floor = Severity.allCases.first { Self.severityName($0) == min } ?? .info
+        let list = security.findings.filter { $0.finding.priority >= floor }
+            .sorted { ($0.finding.priority, $0.lastSeen) > ($1.finding.priority, $1.lastSeen) }
+            .map { s -> [String: Any] in
+                let f = s.finding
+                return ["id": f.id, "title": f.title, "severity": Self.severityName(f.priority), "target": f.target,
+                        "found_by": f.source.rawValue, "exploited_in_the_wild": f.exploitedInTheWild,
+                        "first_seen": s.firstSeen.ISO8601Format()]
+            }
+        var scan: [String: Any] = [:]
+        switch security.state {
+        case .idle: scan["running"] = false
+        case .running(let step): scan["running"] = true; scan["step"] = step
+        }
+        if let last = security.lastScanAt { scan["last_scan"] = last.ISO8601Format() }
+        if !security.problems.isEmpty { scan["tool_problems"] = security.problems }
+        return ["findings": list, "count": list.count, "scan": scan]
+    }
+
+    private func explainFinding(_ id: String) throws -> [String: Any] {
+        guard let s = security.findings.first(where: { $0.id == id }) else {
+            throw ToolError("No open finding \(id). list_findings shows the ids (fixed ones drop off after the next scan).")
+        }
+        let f = s.finding
+        var out: [String: Any] = ["id": f.id, "title": f.title, "severity": Self.severityName(f.priority),
+                                  "rated_severity": Self.severityName(f.severity), "what_it_means": f.detail,
+                                  "target": f.target, "found_by": f.source.rawValue, "rule": f.rule,
+                                  "exploited_in_the_wild": f.exploitedInTheWild, "evidence": f.evidence, "cves": f.cves,
+                                  "references": f.references, "first_seen": s.firstSeen.ISO8601Format(),
+                                  "last_seen": s.lastSeen.ISO8601Format()]
+        if let fix = f.fix { out["how_to_fix"] = fix }
+        return out
+    }
+
+    private func startScan() -> String {
+        if case .running(let step) = security.state { return "A scan is already running (\(step)). Check list_findings in a few minutes." }
+        guard monitor.phase == .live else { return "Bandalf isn't connected to the router yet, so it doesn't know which devices to scan. Ask the person to finish setup." }
+        let context = monitor.scanContext
+        Task { await security.scan(context) }
+        return "Scan started on \(context.hosts.count) addresses. It takes a few minutes; then call list_findings."
+    }
+
+    private func rename(_ args: [String: Any]) throws -> String {
+        let r = try row(for: JSON.string(args, "device") ?? "")
+        let raw = (args["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard raw.count <= 40 else { throw ToolError("Keep the name to 40 characters.") }
+        guard !raw.contains(where: { $0.isNewline || $0.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) } }) else {
+            throw ToolError("The name can't contain line breaks or control characters.")
+        }
+        monitor.rename(r.id, to: raw)
+        return raw.isEmpty ? "\(r.name) now goes by its own name again." : "Renamed \(r.name) to \(raw)."
+    }
+}
