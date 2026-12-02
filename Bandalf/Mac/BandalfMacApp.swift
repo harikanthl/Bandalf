@@ -12,6 +12,7 @@ final class AppState {
     let security: SecurityCenter
     let tools: ToolRegistry
     let agents: AgentServer
+    let chat: ChatModel
 
     init() {
         let dir = URL.applicationSupportDirectory.appending(path: "Bandalf", directoryHint: .isDirectory)
@@ -36,6 +37,7 @@ final class AppState {
         // The MCP server for AI assistants (127.0.0.1 only, passcode required).
         tools = ToolRegistry(monitor: monitor, security: security, alerts: alerts)
         agents = AgentServer(registry: tools)
+        chat = ChatModel(registry: tools)
         agents.start()
     }
 }
@@ -72,6 +74,7 @@ struct BandalfMacApp: App {
                 .environment(app.security)
                 .environment(app.alerts)
                 .environment(app.agents)
+                .environment(app.chat)
         }
         .defaultSize(width: 1080, height: 760)
         .defaultLaunchBehavior(.suppressed)

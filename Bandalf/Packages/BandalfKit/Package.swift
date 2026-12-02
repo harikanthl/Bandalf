@@ -12,6 +12,7 @@ let package = Package(
         .library(name: "RouterKit", targets: ["RouterKit"]),
         .library(name: "SecurityKit", targets: ["SecurityKit"]),
         .library(name: "BandalfStore", targets: ["BandalfStore"]),
+        .library(name: "OperatorLLM", targets: ["OperatorLLM"]),
         .executable(name: "bandalf-probe", targets: ["bandalf-probe"]),
     ],
     dependencies: [
@@ -27,11 +28,15 @@ let package = Package(
         .target(name: "SecurityKit", dependencies: ["BandalfCore"]),
         // SQLite (GRDB, MIT): usage time series, devices, findings history, scans.
         .target(name: "BandalfStore", dependencies: ["BandalfCore", "SecurityKit", .product(name: "GRDB", package: "GRDB.swift")]),
+        // Claude / OpenAI / xAI / Gemini clients and the tool-calling loop. Vendored from our own Operator project
+        // (zero dependencies); the in-app chat drives it with the same ToolRegistry the MCP server serves.
+        .target(name: "OperatorLLM", swiftSettings: [.defaultIsolation(nil)]),
         // Developer CLI to verify an adapter against a real router.
         .executableTarget(name: "bandalf-probe", dependencies: ["RouterKit", "BandalfCore", "SecurityKit"]),
         .testTarget(name: "BandalfCoreTests", dependencies: ["BandalfCore"]),
         .testTarget(name: "RouterKitTests", dependencies: ["RouterKit"]),
         .testTarget(name: "SecurityKitTests", dependencies: ["SecurityKit"]),
         .testTarget(name: "BandalfStoreTests", dependencies: ["BandalfStore"]),
+        .testTarget(name: "OperatorLLMTests", dependencies: ["OperatorLLM"]),
     ]
 )

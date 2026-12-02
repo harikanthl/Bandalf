@@ -8,11 +8,12 @@ import SwiftUI
 /// The full app window: Overview, Devices, Usage, Security, Settings.
 struct MainWindow: View {
     enum Section: String, CaseIterable, Identifiable {
-        case overview = "Overview", map = "Network Map", devices = "Devices", usage = "Usage", security = "Security", settings = "Settings"
+        case overview = "Overview", ask = "Ask Bandalf", map = "Network Map", devices = "Devices", usage = "Usage", security = "Security", settings = "Settings"
         var id: String { rawValue }
         var icon: Fluent {
             switch self {
             case .overview: .sparkles
+            case .ask: .mage
             case .map: .eyes
             case .devices: .laptop
             case .usage: .highVoltage
@@ -37,6 +38,7 @@ struct MainWindow: View {
             Group {
                 switch section {
                 case .overview: OverviewPage()
+                case .ask: ChatPage()
                 case .map: NetworkMapPage()
                 case .devices: DevicesPage()
                 case .usage: UsagePage()

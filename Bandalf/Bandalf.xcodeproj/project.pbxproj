@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		015AB9CBD3529A7E7CE7CF86 /* OperatorLLM in Frameworks */ = {isa = PBXBuildFile; productRef = 211B21101CCEBD36B90D6306 /* OperatorLLM */; };
+		5CEB3FD0FBB4EBE3CFE410F1 /* ChatPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66744998AE60E829075B3B63 /* ChatPage.swift */; };
+		A403E0E2690B144112521355 /* ChatModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 398CD42D62931482755800FA /* ChatModel.swift */; };
 		0CA8F9F9F07A2E1C29BD0983 /* BandalfStore in Frameworks */ = {isa = PBXBuildFile; productRef = CDFB52F8249D904E351F4871 /* BandalfStore */; };
 		0DB0D9EA0D7580F1C11CE8DA /* AlertCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45CAB55EB049F9CC96A3D49B /* AlertCenter.swift */; };
 		11B812C196AD05A8C916FEF3 /* Monitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E757E79F5256BB5C3A31F0 /* Monitor.swift */; };
@@ -39,6 +42,8 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		66744998AE60E829075B3B63 /* ChatPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatPage.swift; sourceTree = "<group>"; };
+		398CD42D62931482755800FA /* ChatModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatModel.swift; sourceTree = "<group>"; };
 		1C776370BE53D32CEA4C4175 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		1D237ACFFD785C0397D7C1C4 /* QuotaRing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaRing.swift; sourceTree = "<group>"; };
 		292929A0765C00EDCBD08538 /* Item.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item.swift; sourceTree = "<group>"; };
@@ -76,6 +81,7 @@
 				6D7E91BBA5F0DDA78C6F35B0 /* BandalfCore in Frameworks */,
 				302897B1166B6DD62AB4E210 /* RouterKit in Frameworks */,
 				A74DD1FA41205AEB76200EA5 /* SecurityKit in Frameworks */,
+				015AB9CBD3529A7E7CE7CF86 /* OperatorLLM in Frameworks */,
 				0CA8F9F9F07A2E1C29BD0983 /* BandalfStore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -146,6 +152,7 @@
 			children = (
 				AC1B3E77DCCD534F0B98CBCF /* AgentApprovals.swift */,
 				9850B007C80DF535F7020CE0 /* AgentServer.swift */,
+				398CD42D62931482755800FA /* ChatModel.swift */,
 				9ABE1E550BC0972A3A987C47 /* BandalfTools.swift */,
 				2EFFD9C4887DF3D04604A94A /* ToolRegistry.swift */,
 			);
@@ -170,6 +177,7 @@
 			isa = PBXGroup;
 			children = (
 				5294BA25A5C7106513D3C868 /* AssistantsSettings.swift */,
+				66744998AE60E829075B3B63 /* ChatPage.swift */,
 				CDB97F7EBA3274C48A95594C /* MainWindow.swift */,
 				6D71FD18CD0335E6E2855040 /* MenuPanel.swift */,
 				AAFE0C9F3F923E21911EA89D /* NetworkMap.swift */,
@@ -217,6 +225,7 @@
 				B8CE67155EF955EAE0DD6DB4 /* RouterKit */,
 				53D87C52FCB28D4B53C4171E /* SecurityKit */,
 				CDFB52F8249D904E351F4871 /* BandalfStore */,
+				211B21101CCEBD36B90D6306 /* OperatorLLM */,
 			);
 			productName = BandalfMac;
 			productReference = 4D4E3D5E096E38C2BC641C5D /* BandalfMac.app */;
@@ -310,8 +319,10 @@
 			files = (
 				B052BA587DC4E89E57BD4D39 /* AgentApprovals.swift in Sources */,
 				F657C39D22AAE98DCE0BC258 /* AgentServer.swift in Sources */,
+				A403E0E2690B144112521355 /* ChatModel.swift in Sources */,
 				0DB0D9EA0D7580F1C11CE8DA /* AlertCenter.swift in Sources */,
 				8B26883B5193541B275A4382 /* AssistantsSettings.swift in Sources */,
+				5CEB3FD0FBB4EBE3CFE410F1 /* ChatPage.swift in Sources */,
 				38FB4CE4FADAB9F63D5BBF52 /* BandalfMacApp.swift in Sources */,
 				2DBC18050E369A2310BB3AE3 /* BandalfTools.swift in Sources */,
 				F20BCB3C0D2F204EBE7E9E4C /* Fluent.swift in Sources */,
@@ -631,6 +642,11 @@
 		ED34D6798B13AE73F013727C /* BandalfCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = BandalfCore;
+		};
+		211B21101CCEBD36B90D6306 /* OperatorLLM */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 215F49ABF5E45D56B857F535 /* XCLocalSwiftPackageReference "Packages/BandalfKit" */;
+			productName = OperatorLLM;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
