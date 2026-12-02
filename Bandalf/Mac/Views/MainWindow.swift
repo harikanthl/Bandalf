@@ -9,7 +9,7 @@ import SwiftUI
 /// The full app window: Overview, Devices, Usage, Security, Settings.
 struct MainWindow: View {
     enum Section: String, CaseIterable, Identifiable {
-        case overview = "Overview", ask = "Ask Bandalf", map = "Network Map", devices = "Devices", usage = "Usage", health = "Connection", security = "Security", settings = "Settings"
+        case overview = "Overview", ask = "Ask Bandalf", map = "Network Map", devices = "Devices", usage = "Usage", health = "Connection", security = "Security", memory = "Memory", settings = "Settings"
         var id: String { rawValue }
         var icon: Fluent {
             switch self {
@@ -20,6 +20,7 @@ struct MainWindow: View {
             case .usage: .highVoltage
             case .health: .checkMark
             case .security: .shield
+            case .memory: .brain
             case .settings: .locked
             }
         }
@@ -51,6 +52,7 @@ struct MainWindow: View {
                 case .usage: UsagePage()
                 case .health: HealthPage()
                 case .security: SecurityWindow()
+                case .memory: MemoryPage()
                 case .settings: SettingsPage()
                 }
             }

@@ -56,6 +56,7 @@ Bandalf/
     OperatorLLM              vendored LLM clients and AgentLoop (from the owner's Operator project)
     RouterLearning           the router lab's four tools and the learner loop; the app passes its parts in
     RouterFakes              fake routers and their HTTP server, for tests and `bandalf-probe learn`; never in the app
+    NetworkMemory            what the person told Bandalf: OKF pages with sources and review (lifted from ezLaw/Operator)
     bandalf-probe            developer CLI
 relay/                       Cloudflare Worker + Durable Object for cloud assistants (derived from TopRelay)
 recipes/                     community router recipes: signed index + one JSON per router
@@ -105,6 +106,7 @@ These hold everywhere. Each one exists because breaking it caused a real bug or 
 
 - **Stateful network objects are single-flight.** One poll at a time (`Monitor.poll`), one read at a time for adapters that keep counters or sessions. Routers often allow one admin session, so every poll ends with `adapter.logout()`, on failure too.
 - **The main actor only coordinates.** Subprocesses run through `ProcessRunner` with a timeout. Socket loops, CoreWLAN scans, `sysctl` reads and multi-query loads run detached, with inputs copied first (see `InsightData.Inputs`).
+- **Assistants never write memory.** `propose_memory` creates a pending item; only the person's Keep, Edit or own entry makes it count. Memory text from assistants is screened (`UntrustedText`) before it's stored. Facts Bandalf measures go in the observation ledger (SQLite), not in memory.
 - **A stopped run must not write into its successor.** Long-running tasks carry a generation or run id and check it before touching state (`ChatModel`, `RouterLearnerModel`).
 - **Cancellation is `CancellationError`**, not a router failure. An approval whose caller went away is a no.
 - **Background loops take `self` weakly and return when it is gone.** Lists that grow are trimmed where they are appended.
@@ -136,6 +138,7 @@ These hold everywhere. Each one exists because breaking it caused a real bug or 
 | Pause, reboot, Quad9 switch | Code paths only. |
 | Whole-home DNS at the router | OpenWrt (UCI over rpcd), MikroTik (REST), UniFi (official Integration API, API key) set and restore against fakes; FRITZ!Box reads only (AVM: X_SetDNSServers unsupported). Never run on real hardware. |
 | Firmware CVEs, EPSS, certificate expiry | Live: NVD finds CVE-2023-1389 for a TP-Link AX21 on 1.1.3 with KEV and EPSS; the Jio's two HTTPS certificates read correctly. Reading the Jio's own firmware version (`getSystemInformation`) is unverified until a scan runs. |
+| Memory and evidence | Live: proposals are stored pending and never recalled until approved; injected text is refused; `investigate_device` and `device_timeline` return facts with sources and say when there isn't enough history. The ledger fills from polls and scans. |
 | Agent log, prompt-injection screening | Live: calls are logged and the chain verifies. Screening tested on fixtures. |
 | Approvals in the notch | Live: a request shows in the island and is withdrawn when the caller hangs up. |
 | Sentinel | Live: AdGuard Home v1.0.0 in Docker; Bandalf read its blocked counts and top blocked domains. Malware hits tested against a fake only (no public test domain triggers AdGuard's safe browsing). |

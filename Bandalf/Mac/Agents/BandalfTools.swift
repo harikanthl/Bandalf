@@ -373,7 +373,7 @@ extension ToolRegistry {
         return out
     }
 
-    private static func severityName(_ s: Severity) -> String {
+    static func severityName(_ s: Severity) -> String {
         switch s { case .info: "info"; case .low: "low"; case .medium: "medium"; case .high: "high"; case .critical: "critical" }
     }
 

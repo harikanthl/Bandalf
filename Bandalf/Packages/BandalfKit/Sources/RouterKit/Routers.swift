@@ -284,7 +284,7 @@ enum J {
 }
 
 /// Router hostnames that are placeholders, not names.
-func realName(_ raw: String?) -> String? {
+public func realName(_ raw: String?) -> String? {
     guard let h = raw?.trimmingCharacters(in: .whitespaces), !h.isEmpty else { return nil }
     return ["not available", "unknown", "n/a", "*", "-", "none", "localhost"].contains(h.lowercased()) ? nil : h
 }

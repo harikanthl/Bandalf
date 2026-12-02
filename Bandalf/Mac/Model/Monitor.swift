@@ -162,6 +162,12 @@ final class Monitor {
                 DeviceObservation(id: $0.id, hostname: $0.hostname, ipv4: $0.ipv4, isWired: $0.medium == .wired, reading: $0.reading)
             }
             let deltas = try store.recordPoll(observations, at: snap.takenAt)
+            // The ledger: which address and name each device had, and when (device-supplied names are capped there).
+            try? store.recordObservations(snap.clients.filter { $0.id != .wholeHome }.flatMap { c -> [LedgerObservation] in
+                let subject = LedgerObservation.device(c.id)
+                return [c.ipv4.map { LedgerObservation(subject: subject, kind: "ipv4", value: $0, source: "poll") },
+                        realName(c.hostname).map { LedgerObservation(subject: subject, kind: "hostname", value: $0, source: "poll") }].compactMap { $0 }
+            }, at: snap.takenAt)
             // After a long gap (sleep, app closed) the usage is spread over the gap; it isn't a spike.
             let longGap = lastPollAt.map { snap.takenAt.timeIntervalSince($0) > 600 } ?? true
             if let last = lastPollAt {
@@ -241,7 +247,9 @@ final class Monitor {
             guard let ip = r.ipv4 else { return nil }
             return (ip, [r.hostname, r.profile?.announcedName, r.profile?.model].compactMap { $0 })
         }, uniquingKeysWith: { $0 + $1 })
-        return .init(hosts: hosts.sorted(), labels: labels, ipv6: v6, routerHost: config.host, routerUser: config.username, deviceNames: names)
+        let byIP = Dictionary(rows.compactMap { r in r.ipv4.map { ($0, r.id) } }, uniquingKeysWith: { a, _ in a })
+        return .init(hosts: hosts.sorted(), labels: labels, ipv6: v6, routerHost: config.host, routerUser: config.username,
+                     deviceNames: names, deviceByIP: byIP)
     }
 
     /// The adapter for a config: built-in families, a learned recipe, or UPnP. For routers that don't list devices,

@@ -141,3 +141,33 @@ import Testing
     }
 }
 
+
+@Suite struct ObservationLedger {
+    @Test func firstAndLastSeenWithSources() throws {
+        let s = try BandalfStore.inMemory()
+        let cam = LedgerObservation.device(DeviceID(mac: "00:00:5e:00:53:01")!)
+        let t0 = Date(timeIntervalSince1970: 1_796_000_000), t1 = t0.addingTimeInterval(86_400)
+        try s.recordObservations([LedgerObservation(subject: cam, kind: "open-port", value: "554", source: "portprobe", reference: "scan:1"),
+                                  LedgerObservation(subject: cam, kind: "open-port", value: "80", source: "portprobe", reference: "scan:1")], at: t0)
+        try s.recordObservations([LedgerObservation(subject: cam, kind: "open-port", value: "554", source: "portprobe", reference: "scan:2"),
+                                  LedgerObservation(subject: cam, kind: "open-port", value: "23", source: "portprobe", reference: "scan:2")], at: t1)
+        let ports = try s.observations(subject: cam, kind: "open-port")
+        #expect(Set(ports.map(\.value)) == ["554", "80", "23"])
+        let rtsp = try #require(ports.first { $0.value == "554" })
+        #expect(rtsp.firstSeen == t0 && rtsp.lastSeen == t1 && rtsp.count == 2 && rtsp.reference == "scan:2")
+        // Port 80 wasn't seen in the latest scan: it's closed now.
+        #expect(try s.lastObserved(kind: "open-port") == t1)
+        #expect(ports.first { $0.value == "80" }?.lastSeen == t0)
+        #expect(try s.observations(subject: cam, since: t1).count == 2)
+    }
+
+    @Test func findingHistoryIncludesResolved() throws {
+        let s = try BandalfStore.inMemory()
+        let telnet = Finding(source: .portProbe, rule: "open.23", severity: .high, title: "Telnet open", detail: "d", target: "192.0.2.40:23")
+        let other = Finding(source: .portProbe, rule: "open.21", severity: .medium, title: "FTP open", detail: "d", target: "192.0.2.41:21")
+        _ = try s.finishScan(try s.beginScan(tool: "portprobe"), source: .portProbe, findings: [telnet, other])
+        _ = try s.finishScan(try s.beginScan(tool: "portprobe"), source: .portProbe, findings: [other])
+        let h = try s.findingHistory(targets: ["192.0.2.40"])
+        #expect(h.count == 1 && h[0].finding.finding.rule == "open.23" && h[0].resolvedAt != nil)
+    }
+}

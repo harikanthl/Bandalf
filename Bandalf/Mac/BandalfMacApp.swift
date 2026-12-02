@@ -19,6 +19,7 @@ final class AppState {
     let lab: RouterLabTools
     let health: HealthCenter
     let learner: RouterLearnerModel
+    let memory: MemoryCenter
 
     init() {
         let dir = URL.applicationSupportDirectory.appending(path: "Bandalf", directoryHint: .isDirectory)
@@ -63,6 +64,10 @@ final class AppState {
         tools.health = health
         digest.health = health
         learner = RouterLearnerModel(registry: tools, chat: chat)
+        // What Bandalf remembers (OKF pages, reviewed by the person), and the tools that read it.
+        memory = MemoryCenter()
+        tools.memory = memory
+        tools.add(tools.memoryTools(memory))
         // The notch island (or a top-centre pill on Macs without a notch).
         island = IslandController(monitor: monitor, security: security, alerts: alerts, approvals: tools.approvals)
         agents.start()
@@ -106,6 +111,7 @@ struct BandalfMacApp: App {
                 .environment(app.digest)
                 .environment(app.remote)
                 .environment(app.health)
+                .environment(app.memory)
         }
         .defaultSize(width: 1080, height: 760)
         .defaultLaunchBehavior(.suppressed)

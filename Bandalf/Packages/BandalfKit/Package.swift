@@ -15,6 +15,7 @@ let package = Package(
         .library(name: "OperatorLLM", targets: ["OperatorLLM"]),
         .library(name: "Discovery", targets: ["Discovery"]),
         .library(name: "RouterLearning", targets: ["RouterLearning"]),
+        .library(name: "NetworkMemory", targets: ["NetworkMemory"]),
         .executable(name: "bandalf-probe", targets: ["bandalf-probe"]),
     ],
     dependencies: [
@@ -32,6 +33,9 @@ let package = Package(
         .target(name: "BandalfStore", dependencies: ["BandalfCore", "SecurityKit", .product(name: "GRDB", package: "GRDB.swift")]),
         // What's on the LAN: IEEE maker lookup, Bonjour, SSDP/UPnP descriptions, device-kind profiles. Mac hub only.
         .target(name: "Discovery", dependencies: ["BandalfCore"]),
+        // What the person (and, with their approval, assistants) told Bandalf to remember: OKF pages with
+        // sources and review, lifted from ezLaw / Operator.
+        .target(name: "NetworkMemory", dependencies: ["BandalfCore"]),
         // Fake routers that follow each vendor's documented API, for tests and `bandalf-probe learn`. Never in the app.
         .target(name: "RouterFakes", dependencies: ["BandalfCore"]),
         // The router lab (probe, test and save tools for AI agents) and the learner loop, outside the app so they run
@@ -49,5 +53,6 @@ let package = Package(
         .testTarget(name: "BandalfStoreTests", dependencies: ["BandalfStore"]),
         .testTarget(name: "DiscoveryTests", dependencies: ["Discovery"]),
         .testTarget(name: "OperatorLLMTests", dependencies: ["OperatorLLM"]),
+        .testTarget(name: "NetworkMemoryTests", dependencies: ["NetworkMemory", "BandalfCore"]),
     ]
 )

@@ -99,7 +99,79 @@ public final class BandalfStore: Sendable {
                 t.add(column: "epssPercentile", .double)
             }
         }
+        // v4: the observation ledger. Machine facts Bandalf saw (an open port, a certificate, a firmware version,
+        // an address, a blocked lookup), each with where it came from and when it was first and last seen, so an
+        // assistant can say what changed and when, with sources.
+        m.registerMigration("v4-observation") { db in
+            try db.create(table: "observation") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("subject", .text).notNull()   // "device:<mac>", "ip:<address>", "router", "home"
+                t.column("kind", .text).notNull()      // "open-port", "certificate", "firmware", "ipv4", "blocked-domain"
+                t.column("value", .text).notNull()
+                t.column("source", .text).notNull()    // the check that saw it ("portprobe", "firmware", "poll", …)
+                t.column("reference", .text)           // e.g. "scan:42"
+                t.column("firstSeen", .datetime).notNull()
+                t.column("lastSeen", .datetime).notNull()
+                t.column("count", .integer).notNull().defaults(to: 1)
+                t.uniqueKey(["subject", "kind", "value"])
+            }
+            try db.create(index: "observation_subject", on: "observation", columns: ["subject", "lastSeen"])
+        }
         return m
+    }
+
+    // MARK: - Observations
+
+    /// Record what was seen now: a new fact is inserted, a known one has its last-seen time, source and count
+    /// updated. Values are capped (they can come from devices).
+    public func recordObservations(_ observations: [LedgerObservation], at now: Date = .now) throws {
+        guard !observations.isEmpty else { return }
+        try db.write { db in
+            for o in observations {
+                try db.execute(sql: """
+                    INSERT INTO observation (subject, kind, value, source, reference, firstSeen, lastSeen, count)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+                    ON CONFLICT(subject, kind, value) DO UPDATE SET
+                      lastSeen = excluded.lastSeen, source = excluded.source, reference = excluded.reference, count = count + 1
+                    """, arguments: [String(o.subject.prefix(120)), String(o.kind.prefix(40)), String(o.value.prefix(300)),
+                                     o.source, o.reference, now, now])
+            }
+        }
+    }
+
+    /// A subject's observations, newest first, optionally of one kind and since a date.
+    public func observations(subject: String, kind: String? = nil, since: Date? = nil, limit: Int = 500) throws -> [StoredObservation] {
+        try db.read { db in
+            var sql = "SELECT * FROM observation WHERE subject = ?"
+            var args: [any DatabaseValueConvertible] = [subject]
+            if let kind { sql += " AND kind = ?"; args.append(kind) }
+            if let since { sql += " AND lastSeen >= ?"; args.append(since) }
+            sql += " ORDER BY lastSeen DESC, id DESC LIMIT ?"
+            args.append(limit)
+            return try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args)).map {
+                StoredObservation(subject: $0["subject"], kind: $0["kind"], value: $0["value"], source: $0["source"],
+                                  reference: $0["reference"], firstSeen: $0["firstSeen"], lastSeen: $0["lastSeen"], count: $0["count"])
+            }
+        }
+    }
+
+    /// When a check of this kind last ran for anything: an observation not seen since then is no longer true.
+    public func lastObserved(kind: String) throws -> Date? {
+        try db.read { db in try Date.fetchOne(db, sql: "SELECT MAX(lastSeen) FROM observation WHERE kind = ?", arguments: [kind]) }
+    }
+
+    /// Findings about any of these targets (an address, "address:port", or a name), open and resolved, newest first.
+    public func findingHistory(targets: [String], limit: Int = 100) throws -> [(finding: StoredFinding, resolvedAt: Date?)] {
+        guard !targets.isEmpty else { return [] }
+        return try db.read { db in
+            var clauses: [String] = []
+            var args: [any DatabaseValueConvertible] = []
+            for t in targets { clauses.append("(target = ? OR target LIKE ?)"); args += [t, "\(t):%"] }
+            args.append(limit)
+            return try FindingRow.fetchAll(db, sql: "SELECT * FROM finding WHERE \(clauses.joined(separator: " OR ")) ORDER BY lastSeen DESC LIMIT ?",
+                                           arguments: StatementArguments(args))
+                .map { ($0.stored, $0.resolvedAt) }
+        }
     }
 
     // MARK: - Devices & usage
@@ -335,6 +407,33 @@ public struct DeviceRecordSummary: Sendable, Hashable, Identifiable {
         if let hostname, !hostname.isEmpty { return hostname }
         return id.isPrivateAddress ? "Private device" : id.mac
     }
+}
+
+/// Something Bandalf saw, to record.
+public struct LedgerObservation: Sendable, Hashable {
+    public var subject: String
+    public var kind: String
+    public var value: String
+    public var source: String
+    public var reference: String?
+
+    public init(subject: String, kind: String, value: String, source: String, reference: String? = nil) {
+        self.subject = subject; self.kind = kind; self.value = value; self.source = source; self.reference = reference
+    }
+
+    public static func device(_ id: DeviceID) -> String { "device:\(id.mac)" }
+    public static func address(_ ip: String) -> String { "ip:\(ip)" }
+}
+
+public struct StoredObservation: Sendable, Hashable {
+    public let subject: String
+    public let kind: String
+    public let value: String
+    public let source: String
+    public let reference: String?
+    public let firstSeen: Date
+    public let lastSeen: Date
+    public let count: Int
 }
 
 public struct StoredFinding: Sendable, Hashable, Identifiable {

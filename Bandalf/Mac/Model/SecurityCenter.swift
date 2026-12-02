@@ -29,6 +29,14 @@ final class SecurityCenter {
         var routerUser: String = ""
         /// What each device calls itself (host name, announced name, model), unscreened, by address.
         var deviceNames: [String: [String]] = [:]
+        /// Which device has each address, for the observation ledger.
+        var deviceByIP: [String: DeviceID] = [:]
+
+        /// The ledger subject for an address: the device when known, else the address itself.
+        func subject(_ ip: String) -> String {
+            if ip == routerHost || ip == RouterHTTP.bareHost(routerHost) { return "router" }
+            return deviceByIP[ip].map(LedgerObservation.device) ?? LedgerObservation.address(ip)
+        }
     }
 
     /// nil = not asked yet. Testing factory passwords means logging in to the user's devices, so it's opt-in.
@@ -91,6 +99,9 @@ final class SecurityCenter {
 
         state = .running(step: "Probing \(hosts.count) devices for risky services…")
         let ports = await PortProbe.scan(hosts: hosts)
+        try? store.recordObservations(ports.flatMap { r in
+            r.open.map { LedgerObservation(subject: ctx.subject(r.host), kind: "open-port", value: String($0), source: "portprobe") }
+        })
         fresh.formUnion(await record(tool: "portprobe", source: .portProbe) { PortProbe.findings(for: ports, labels: ctx.labels) })
 
         state = .running(step: "Checking which devices are quantum-ready…")
@@ -148,11 +159,19 @@ final class SecurityCenter {
 
         state = .running(step: "Checking certificates and the router's firmware…")
         fresh.formUnion(await record(tool: "certificates", source: .certificate) {
-            CertificateExpiry.findings(await Self.certificateObservations(ports: ports), labels: ctx.labels)
+            let certs = await Self.certificateObservations(ports: ports)
+            try? self.store.recordObservations(certs.map {
+                LedgerObservation(subject: ctx.subject($0.host), kind: "certificate",
+                            value: "port \($0.port) · \(UntrustedText.screen($0.subject ?? "no name", maxLength: 80, maxWords: nil).text) · valid until \($0.notAfter.formatted(.iso8601.year().month().day()))",
+                            source: "certificates")
+            })
+            return CertificateExpiry.findings(certs, labels: ctx.labels)
         })
         if let routerFirmware {
             do {
                 let id = try await routerFirmware()
+                try? store.recordObservations([LedgerObservation(subject: "router", kind: "firmware",
+                                                           value: "\(id.vendor) \(id.model) · \(id.firmware)", source: "firmware")])
                 fresh.formUnion(await record(tool: "firmware", source: .nvd) {
                     let records = try await FirmwareCVEs.lookup(id, cacheDirectory: Self.cache)
                     return await self.enrich(FirmwareCVEs.findings(records, identity: id, router: ctx.routerHost))
@@ -165,7 +184,11 @@ final class SecurityCenter {
             fresh.formUnion(await record(tool: "sentinel", source: .sentinel) {
                 let report = try await client.report()
                 self.sentinel = report
-                return SentinelClient.findings(hits: try await client.malwareHits(), report: report, labels: ctx.labels)
+                let hits = try await client.malwareHits()
+                try? self.store.recordObservations(hits.map {
+                    LedgerObservation(subject: ctx.subject($0.client), kind: "blocked-domain", value: UntrustedText.neutralize($0.domain), source: "sentinel")
+                })
+                return SentinelClient.findings(hits: hits, report: report, labels: ctx.labels)
             })
         }
         fresh.formUnion(await record(tool: "ai-names", source: .bandalf) { AgentSafety.nameFindings(ctx.deviceNames, labels: ctx.labels) })

@@ -69,6 +69,7 @@ final class ToolRegistry {
     /// Set once the digest exists (it's built after the chat, which needs this registry).
     weak var digest: DigestCenter?
     weak var health: HealthCenter?
+    weak var memory: MemoryCenter?
     private(set) var tools: [AgentTool] = []
 
     /// True while a call that came through the agent server runs. Set only by AgentServer, never from anything a
@@ -105,6 +106,9 @@ final class ToolRegistry {
         }
         let missing = tool.required.filter { arguments[$0] == nil }
         if !missing.isEmpty { return ToolResult(ok: false, text: "\(name) needs \(missing.joined(separator: ", ")).") }
+        if let problem = SchemaCheck.problems(arguments, schema: tool.inputSchema).first {
+            return ToolResult(ok: false, text: "\(name): \(problem). The tool's input schema (tools/list) says what it takes.")
+        }
         if Self.fromOutside, tool.confirm {
             let allowed = await approvals.ask(tool: tool, args: arguments, client: client)
             approval = allowed ? .allowed : .refused
@@ -134,6 +138,12 @@ final class ToolRegistry {
     household or one device. list_findings shows open security findings, worst first; explain_finding gives one in full
     with the fix. run_security_scan starts a fresh scan of the network (the person approves it on their Mac; it takes
     a few minutes). rename_device gives a device a friendly name (also approved).
+
+    Bandalf keeps a memory: facts the person told it about the home and devices, their preferences, and what fixed
+    what (query_memory). Check it before answering about a device, and follow the preferences. When the person
+    tells you something worth keeping, suggest it with propose_memory; they approve it in the app. For "is this
+    device behaving oddly?" use investigate_device (evidence with sources) or device_timeline (history), state
+    what was observed and where it came from, and mark anything beyond that as your inference.
 
     Explain things in plain words: the person is usually not a network expert. Say what a finding means for them and
     the one thing to do about it.
@@ -176,4 +186,71 @@ enum Schema {
         return s
     }
     static let device = string("A device: its id from list_devices, or its name.")
+}
+
+
+// MARK: - Argument checking
+
+/// Arguments checked against a tool's own JSON Schema before it runs: unknown keys (when the schema closes
+/// them), types, enums, numeric bounds, and a length cap on strings. The subset of JSON Schema Bandalf's tools
+/// use; a tool never sees an argument of the wrong shape.
+enum SchemaCheck {
+    static let maxString = 20_000
+
+    static func problems(_ args: [String: Any], schema: [String: Any]) -> [String] {
+        var out: [String] = []
+        let props = schema["properties"] as? [String: Any] ?? [:]
+        if schema["additionalProperties"] as? Bool == false {
+            for key in args.keys.sorted() where props[key] == nil { out.append("unknown argument `\(key)`") }
+        }
+        for (key, value) in args.sorted(by: { $0.key < $1.key }) {
+            guard let p = props[key] as? [String: Any] else { continue }
+            out += check(value, p, path: key)
+        }
+        return out
+    }
+
+    private static func isBool(_ v: Any) -> Bool {
+        guard let n = v as? NSNumber else { return false }
+        return CFGetTypeID(n as CFTypeRef) == CFBooleanGetTypeID()
+    }
+
+    private static func check(_ v: Any, _ s: [String: Any], path: String) -> [String] {
+        if v is NSNull { return ["`\(path)` is null"] }
+        var out: [String] = []
+        switch s["type"] as? String {
+        case "string":
+            guard let str = v as? String else { return ["`\(path)` must be a string"] }
+            if str.count > maxString { out.append("`\(path)` is longer than \(maxString) characters") }
+        case "integer":
+            guard let n = v as? NSNumber, !isBool(v), n.doubleValue == n.doubleValue.rounded() else { return ["`\(path)` must be a whole number"] }
+        case "number":
+            guard v is NSNumber, !isBool(v) else { return ["`\(path)` must be a number"] }
+        case "boolean":
+            guard isBool(v) else { return ["`\(path)` must be true or false"] }
+        case "object":
+            guard let o = v as? [String: Any] else { return ["`\(path)` must be an object"] }
+            if let ap = s["additionalProperties"] as? [String: Any] {
+                for (k, x) in o { out += check(x, ap, path: "\(path).\(k)") }
+            }
+            if let inner = s["properties"] as? [String: Any], !inner.isEmpty {
+                out += problems(o, schema: s).map { "in `\(path)`: \($0)" }
+            }
+        case "array":
+            guard let a = v as? [Any] else { return ["`\(path)` must be a list"] }
+            if let items = s["items"] as? [String: Any] {
+                for (i, x) in a.enumerated() { out += check(x, items, path: "\(path)[\(i)]") }
+            }
+        default:
+            break
+        }
+        if let allowed = s["enum"] as? [String], let str = v as? String, !allowed.contains(str) {
+            out.append("`\(path)` must be one of \(allowed.joined(separator: ", "))")
+        }
+        if let n = v as? NSNumber, !isBool(v) {
+            if let min = (s["minimum"] as? NSNumber)?.doubleValue, n.doubleValue < min { out.append("`\(path)` must be at least \(min.formatted())") }
+            if let max = (s["maximum"] as? NSNumber)?.doubleValue, n.doubleValue > max { out.append("`\(path)` must be at most \(max.formatted())") }
+        }
+        return out
+    }
 }
