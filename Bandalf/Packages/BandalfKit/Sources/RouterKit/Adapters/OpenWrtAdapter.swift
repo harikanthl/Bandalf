@@ -66,7 +66,13 @@ public actor OpenWrtAdapter: RouterAdapter {
 
     private func login() async throws {
         let password = try await c.password()
-        let result = try await raw(Self.anonymous, "session", "login", ["username": c.username.isEmpty ? "root" : c.username, "password": password])
+        let result: Any
+        do {
+            result = try await raw(Self.anonymous, "session", "login", ["username": c.username.isEmpty ? "root" : c.username, "password": password])
+        } catch RouterError.sessionExpired {
+            // rpcd refuses a wrong user name or password with "permission denied" (status 6).
+            throw RouterError.badCredentials(code: "ubus", message: "user name or password refused")
+        }
         guard let sid = (result as? [String: Any])?["ubus_rpc_session"] as? String else {
             throw RouterError.badCredentials(code: "ubus", message: "login refused")
         }

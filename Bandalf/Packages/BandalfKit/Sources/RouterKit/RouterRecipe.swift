@@ -117,11 +117,15 @@ public struct RouterRecipe: Codable, Sendable, Hashable, Identifiable {
 
     /// The base with `{{host}}` filled in, if it is exactly an http(s) origin on that host (an optional port, no user
     /// info, no path beyond "/", no query). Anything else could send requests, and the password, elsewhere.
+    /// `host` may carry a port ("192.168.1.1:8080", as the person typed the router's address): it then replaces any
+    /// port in the base.
     public static func baseComponents(_ base: String, host: String) -> URLComponents? {
-        let filled = base.replacingOccurrences(of: "{{host}}", with: host)
-        guard let c = URLComponents(string: filled), let scheme = c.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              c.host?.lowercased() == host.lowercased(), c.user == nil, c.password == nil, c.query == nil, c.fragment == nil,
+        let (bare, port) = RouterHTTP.hostAndPort(host)
+        let filled = base.replacingOccurrences(of: "{{host}}", with: bare)
+        guard var c = URLComponents(string: filled), let scheme = c.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              c.host?.lowercased() == bare, c.user == nil, c.password == nil, c.query == nil, c.fragment == nil,
               c.path.isEmpty || c.path == "/", base.components(separatedBy: "{{").count == 2 else { return nil }
+        if let port { c.port = port }
         return c
     }
 
@@ -319,7 +323,7 @@ public actor RecipeAdapter: RouterAdapter {
         let parts = filled.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
         comps.percentEncodedPath = String(parts[0])
         comps.percentEncodedQuery = parts.count > 1 ? String(parts[1]) : nil
-        guard let url = comps.url, url.host()?.lowercased() == c.host.lowercased() else {
+        guard let url = comps.url, url.host()?.lowercased() == RouterHTTP.bareHost(c.host) else {
             throw RouterError.malformedResponse("recipe path \(r.path) doesn't stay on the router")
         }
         var req = URLRequest(url: url)

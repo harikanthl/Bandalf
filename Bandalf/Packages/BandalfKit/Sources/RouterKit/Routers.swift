@@ -120,7 +120,8 @@ public final class RouterHTTP: NSObject, URLSessionTaskDelegate, Sendable {
     public let host: String?
     private let observed = Mutex<String?>(nil)
     private let credential = Mutex<URLCredential?>(nil)
-    private let cookies = HTTPCookieStorage()
+    /// The router's cookies, kept here rather than in a URLSession cookie store, and sent only to the router.
+    private let jar = Mutex<[String: HTTPCookie]>([:])
     public nonisolated(unsafe) private(set) var session: URLSession!
 
     public init(pinnedFingerprint: String?, timeout: TimeInterval = 10, host: String? = nil) {
@@ -130,7 +131,8 @@ public final class RouterHTTP: NSObject, URLSessionTaskDelegate, Sendable {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeout
         config.urlCache = nil
-        config.httpCookieStorage = cookies
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
         // A session retains its delegate until invalidated: give it a weak proxy so this object can go away, and
         // invalidate the session when it does.
         session = URLSession(configuration: config, delegate: WeakDelegate(self), delegateQueue: nil)
@@ -157,8 +159,8 @@ public final class RouterHTTP: NSObject, URLSessionTaskDelegate, Sendable {
     public func setCredential(user: String, password: String) {
         credential.withLock { $0 = URLCredential(user: user, password: password, persistence: .forSession) }
     }
-    public func cookie(_ name: String) -> String? { cookies.cookies?.first { $0.name == name }?.value }
-    public func clearCookies() { cookies.cookies?.forEach(cookies.deleteCookie) }
+    public func cookie(_ name: String) -> String? { jar.withLock { $0[name]?.value } }
+    public func clearCookies() { jar.withLock { $0.removeAll() } }
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge)
         async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
@@ -186,17 +188,51 @@ public final class RouterHTTP: NSObject, URLSessionTaskDelegate, Sendable {
         return request.url?.host()?.lowercased() == host ? request : nil
     }
 
+    /// "192.168.1.1:8080" → ("192.168.1.1", 8080); no port → nil.
+    public static func hostAndPort(_ raw: String) -> (host: String, port: Int?) {
+        let withScheme = raw.contains("://") ? raw : "http://\(raw)"
+        let c = URLComponents(string: withScheme)
+        return ((c?.host ?? raw).lowercased(), c?.port)
+    }
+
     /// "192.168.1.1", "http://192.168.1.1:8080" or "router.lan:443" → the host name alone.
     public static func bareHost(_ raw: String) -> String {
         let withScheme = raw.contains("://") ? raw : "http://\(raw)"
         return (URLComponents(string: withScheme)?.host ?? raw).lowercased()
     }
 
-    /// A request, its body and status; network failures become `RouterError.unreachable`.
+    /// One request with the router's cookies attached, and any cookies it sets kept; the status is returned as is.
+    /// Cookies go only to the router (`host`) and only over the scheme they allow (`Secure` ones need HTTPS).
+    public func exchange(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        var r = request
+        if let url = r.url, host == nil || url.host()?.lowercased() == host {
+            let https = url.scheme?.lowercased() == "https"
+            let header = jar.withLock { jar in
+                jar.values.filter { !$0.isSecure || https }.map { "\($0.name)=\($0.value)" }.sorted().joined(separator: "; ")
+            }
+            if !header.isEmpty { r.setValue(header, forHTTPHeaderField: "Cookie") }
+        }
+        let (data, response) = try await session.data(for: r)
+        guard let http = response as? HTTPURLResponse else { throw RouterError.malformedResponse("not HTTP") }
+        if let url = http.url ?? r.url, host == nil || url.host()?.lowercased() == host {
+            let fields = http.allHeaderFields.reduce(into: [String: String]()) { $0["\($1.key)"] = "\($1.value)" }
+            let set = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url)
+            if !set.isEmpty {
+                jar.withLock { jar in
+                    for c in set {
+                        // An expiry in the past is how a server deletes a cookie.
+                        if let expires = c.expiresDate, expires < Date() { jar.removeValue(forKey: c.name) } else { jar[c.name] = c }
+                    }
+                }
+            }
+        }
+        return (data, http)
+    }
+
+    /// A request, its body and status; network failures become `RouterError.unreachable`, 401/403 `badCredentials`.
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         do {
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else { throw RouterError.malformedResponse("not HTTP") }
+            let (data, http) = try await exchange(request)
             if http.statusCode == 401 || http.statusCode == 403 { throw RouterError.badCredentials(code: "\(http.statusCode)", message: "login refused") }
             return (data, http)
         } catch let e as RouterError {

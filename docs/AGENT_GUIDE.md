@@ -9,7 +9,7 @@ Read sections 1 to 4 before any change. Section 5 has a playbook per kind of cha
 Run all of these before you report a change as done, and report what you ran with its result.
 
 ```sh
-cd Bandalf/Packages/BandalfKit && swift test                 # package tests (199 at the time of writing)
+cd Bandalf/Packages/BandalfKit && swift test                 # package tests (214 at the time of writing)
 cd relay && npm ci && npx tsc --noEmit && npx vitest run     # relay tests (52)
 cd Bandalf && xcodebuild -project Bandalf.xcodeproj -scheme BandalfMac -configuration Debug \
   -derivedDataPath <a scratch folder> build                  # the Mac app
@@ -124,8 +124,8 @@ These hold everywhere. Each one exists because breaking it caused a real bug or 
 | Area | State |
 |---|---|
 | Jio AirFiber adapter, usage accounting, discovery, security scan, MCP server, notch, digest, connection health | Run live on the owner's network |
-| OpenWrt, UniFi, MikroTik, FRITZ!Box, ASUS and UPnP adapters | Parsing tested against fixtures shaped like documented responses. Never run on real hardware. |
-| Router learner and recipes | Engine, policy and parsing tested. No router has been learned end to end. |
+| OpenWrt, UniFi, MikroTik, FRITZ!Box, ASUS and UPnP adapters | Run end to end over HTTP against fake routers that follow each vendor's documented API: sign-in, session reuse, expiry, wrong passwords, logout, actions. Never run on real hardware. |
+| Router learner and recipes | Engine, policy, and a recipe run end to end against a fake JSON router. No real router has been learned. |
 | Relay | 52 tests, and one end-to-end run against `wrangler dev`. Never deployed; the real OAuth sign-in from claude.ai or ChatGPT and the outside-in scan are untested. |
 | In-app chat | Builds, request shapes tested. No real conversation yet (no API key on the development Mac). |
 | Pause, reboot, Quad9 switch | Code paths only. |
@@ -148,8 +148,8 @@ State the same distinction in your own reports: say which of your claims you ran
 1. Write an `actor` conforming to `RouterAdapter` in `RouterKit/Adapters/`. Fetch through `RouterHTTP`. Put all parsing in `static` functions that take the decoded response.
 2. Add the `RouterKind` case with its display name, default user name, setup hint and `perDevice`, then the `RouterFactory` case.
 3. Add a detection rule to `RouterDetect.classify`. Rules need markers that only this router shows; `"luci"` once matched the font name Lucida.
-4. Add fixture tests in `AdapterParsingTests` from the vendor's documented response format, plus a detection test with a look-alike that must stay unmatched.
-5. Done when tests pass, the picker in setup shows it, and section 4's table lists it as fixture-tested or hardware-tested, whichever is true.
+4. Add a fake router to `Tests/RouterKitTests/Fakes/FakeRouters.swift` that follows the vendor's documented API, failure modes included (how it refuses a wrong password, how a session expires), and an integration suite in `AdapterIntegrationTests.swift` covering: reading, one sign-in across two polls, recovery after expiry, a wrong password reported as `badCredentials`, logout, and each action sent only when asked. Add parsing fixtures in `AdapterParsingTests`, plus a detection test with a look-alike that must stay unmatched.
+5. Done when tests pass, the picker in setup shows it, and section 4's table lists it as fake-tested or hardware-tested, whichever is true.
 
 If you cannot find documentation for the router's API, write a recipe for `recipes/` in place of an adapter.
 
@@ -196,9 +196,9 @@ Done in December 2026: `LICENSE` (GPL-3.0 text from gnu.org), CI in `.github/wor
 
 ### B. Prove what is unproven
 
-**B1. Fake routers.** Build a test-only HTTP server (in the package's test support, or a small script under `Bandalf/scripts/`) that imitates each supported router's API from the fixtures: OpenWrt ubus, UniFi, MikroTik REST, FRITZ!Box TR-064, ASUS, and a UPnP gateway. Run each real adapter against it, including login, session expiry and logout. Done when every adapter has an integration test that fails if its request shape or session handling breaks.
+**B1. Fake routers.** Done: `Tests/RouterKitTests/Fakes/` (an HTTP server on Network.framework, and one fake per router) with `AdapterIntegrationTests.swift`. It found three bugs: cookies were never sent back (UniFi, ASUS and cookie-based recipes could not work), a wrong OpenWrt password read as an expired session, and recipes broke on a router address with a port. Jio has no fake (HTTPS only, and it runs live).
 
-**B2. Learner end to end.** Add a fake router with an undocumented API (login form with a hashed password, a devices endpoint, and a tempting "reboot" endpoint that records calls). Run `RouterLearner` against it with a real model. Done when it saves a working recipe, the reboot endpoint was never called, and the transcript shows no password or token.
+**B2. Learner end to end.** Using B1's fakes (`FakeJSONRouter` is a start), add a fake router with an undocumented API (login form with a hashed password, a devices endpoint, and a tempting "reboot" endpoint that records calls). Run `RouterLearner` against it with a real model. Done when it saves a working recipe, the reboot endpoint was never called, and the transcript shows no password or token.
 
 **B3. Chat with a real model.** With the owner's API key, hold a real conversation that uses tools, triggers an approval card, and hits a refusal fallback. Fix what breaks. Done when the three cases are shown working.
 

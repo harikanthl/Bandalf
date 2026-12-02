@@ -155,9 +155,8 @@ final class RouterLab {
 
         let data: Data, response: HTTPURLResponse
         do {
-            let (d, resp) = try await http.session.data(for: r)
-            guard let h = resp as? HTTPURLResponse else { throw ToolError("Not an HTTP answer.") }
-            (data, response) = (d, h)
+            // Through the probe session's cookie jar, so a sign-in carries over to the next probe.
+            (data, response) = try await http.exchange(r)
         } catch let e as ToolError {
             throw e
         } catch {

@@ -20,13 +20,22 @@ public actor UPnPRouterAdapter: RouterAdapter {
     private var inFlight: Task<RouterSnapshot, Error>?
     private let http: RouterHTTP
     private let wrapKey: String
+    private let defaults: UserDefaults
+    /// Tests point this at a fake gateway's description instead of searching the LAN with SSDP.
+    private let location: URL?
 
-    public init(_ c: RouterConnection) {
+    public init(_ c: RouterConnection) { self.init(c, location: nil, defaultsSuite: nil) }
+
+    /// - defaultsSuite: where the counter state is kept (tests use a throwaway suite); nil = standard defaults.
+    init(_ c: RouterConnection, location: URL?, defaultsSuite: String?) {
         self.c = c
+        self.location = location
+        let defaults = defaultsSuite.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+        self.defaults = defaults
         http = RouterHTTP(pinnedFingerprint: nil, timeout: 5, host: c.host)
         // The 64-bit extension survives relaunches, so a wrap that happened before doesn't look like a reset after.
         wrapKey = "upnp.wrap.\(RouterHTTP.bareHost(c.host))"
-        wrap = UserDefaults.standard.data(forKey: wrapKey).flatMap { try? JSONDecoder().decode(Wrap.self, from: $0) } ?? Wrap()
+        wrap = defaults.data(forKey: wrapKey).flatMap { try? JSONDecoder().decode(Wrap.self, from: $0) } ?? Wrap()
     }
 
     /// One reading at a time: overlapping reads could apply an older counter after a newer one and look like a wrap.
@@ -49,7 +58,14 @@ public actor UPnPRouterAdapter: RouterAdapter {
     }
 
     private func read() async throws -> RouterSnapshot {
-        if control == nil { control = try await Self.discover(gateway: c.host) }
+        if control == nil {
+            if let location {
+                let (data, _) = try await http.send(URLRequest(url: location))
+                control = Self.controls(data, base: location)
+            } else {
+                control = try await Self.discover(gateway: c.host)
+            }
+        }
         guard let control else { throw RouterError.unreachable("No UPnP internet gateway answered. Turn on UPnP in the router, or pick its brand.") }
         let rx = try await call(control.url, control.service, "GetTotalBytesReceived", "NewTotalBytesReceived")
         let tx = try await call(control.url, control.service, "GetTotalBytesSent", "NewTotalBytesSent")
@@ -58,7 +74,7 @@ public actor UPnPRouterAdapter: RouterAdapter {
         if let ip = control.ipService { uptime = try? await call(ip.url, ip.service, "GetStatusInfo", "NewUptime") }
         let now = Date()
         let total = wrap.extend(rx: rx, tx: tx, uptime: uptime)
-        if let data = try? JSONEncoder().encode(wrap) { UserDefaults.standard.set(data, forKey: wrapKey) }
+        if let data = try? JSONEncoder().encode(wrap) { defaults.set(data, forKey: wrapKey) }
         var clients = await c.lanClients()
         clients.append(.wholeHome(CounterReading(counters: total, at: now)))
         return RouterSnapshot(clients: clients, wan: nil, lan: nil, takenAt: now)
