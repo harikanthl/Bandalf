@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// "Ask Bandalf": the in-app chat. The person brings their own key (Claude, OpenAI, xAI, Gemini, OpenRouter or any
-// OpenAI-compatible server); the key lives in the Keychain, never in a file.
+// "Ask Bandalf": the in-app chat. It runs on any model in AIProviders: Apple Intelligence or a local server on this
+// Mac (Ollama, LM Studio, llama.cpp, MLX, Jan, vLLM, GPT4All), or a cloud provider with the person's own key (Claude,
+// OpenAI, Gemini, Grok, Llama, GLM, Kimi, DeepSeek, Mistral, Qwen, …). Keys live in the Keychain, never in a file.
 //
 // The model gets exactly the tools the MCP server serves (ToolRegistry), so the chat, Claude Code and any other
 // assistant see one Bandalf. Read-only tools run straight away, several at once. Tools marked `confirm` (a scan,
@@ -43,26 +44,30 @@ final class ChatModel {
         var state: State = .waiting
     }
 
-    /// Providers offered in the picker. On-device is left out until Apple's model handles tool calls reliably.
-    static let providers: [LLMProviderPreset] = [.anthropic, .openai, .xai, .gemini, .openrouter, .custom]
-
     private(set) var items: [Item] = []
     private(set) var isRunning = false
 
-    var provider: LLMProviderPreset {
+    /// The provider and model Ask Bandalf uses (Settings › Ask Bandalf, or the menu above the chat).
+    var providerID: String {
         didSet {
-            defaults.set(provider.rawValue, forKey: Keys.provider)
-            model = defaults.string(forKey: Keys.model(provider)) ?? provider.defaultModelId
-            refreshKeyState()
+            defaults.set(providerID, forKey: Keys.provider)
+            model = defaults.string(forKey: Keys.model(providerID)) ?? defaultModel(for: provider)
         }
     }
     var model: String {
-        didSet { defaults.set(model, forKey: Keys.model(provider)) }
+        didSet { defaults.set(model, forKey: Keys.model(providerID)) }
     }
-    var customBaseURL: String {
-        didSet { defaults.set(customBaseURL, forKey: Keys.customBaseURL) }
-    }
-    private(set) var hasKey = false
+    var provider: AIProvider { AIProviders.provider(providerID) ?? AIProviders.cloud[0] }
+
+    /// Providers with a saved key.
+    private(set) var keyed: Set<String> = []
+    /// What's running on this Mac (refreshed when settings or the chat open).
+    private(set) var local = LocalScan()
+    private(set) var isScanningLocal = false
+    /// Model ids each provider listed for the person's key.
+    private(set) var listed: [String: [String]] = [:]
+    private(set) var listingProvider: String?
+    var listError: String?
 
     @ObservationIgnored private let registry: ToolRegistry
     @ObservationIgnored private let defaults = UserDefaults.standard
@@ -72,43 +77,133 @@ final class ChatModel {
 
     private enum Keys {
         static let provider = "chat.provider"
-        static let customBaseURL = "chat.customBaseURL"
-        static func model(_ p: LLMProviderPreset) -> String { "chat.model.\(p.rawValue)" }
+        static func model(_ id: String) -> String { "chat.model.\(id)" }
+        static func base(_ id: String) -> String { "chat.baseURL.\(id)" }
+        static func listed(_ id: String) -> String { "chat.listed.\(id)" }
     }
 
     init(registry: ToolRegistry) {
         self.registry = registry
-        let saved = UserDefaults.standard.string(forKey: Keys.provider).flatMap(LLMProviderPreset.init(rawValue:))
-        let provider = saved.flatMap { Self.providers.contains($0) ? $0 : nil } ?? .anthropic
-        self.provider = provider
-        self.model = UserDefaults.standard.string(forKey: Keys.model(provider)) ?? provider.defaultModelId
-        self.customBaseURL = UserDefaults.standard.string(forKey: Keys.customBaseURL) ?? ""
-        refreshKeyState()
+        let d = UserDefaults.standard
+        // The first chat build kept the custom server under its own key.
+        if let old = d.string(forKey: "chat.customBaseURL"), d.string(forKey: Keys.base("custom")) == nil {
+            d.set(old, forKey: Keys.base("custom"))
+        }
+        let id = d.string(forKey: Keys.provider).flatMap { AIProviders.provider($0)?.id } ?? "anthropic"
+        providerID = id
+        model = d.string(forKey: Keys.model(id)) ?? ""
+        for p in AIProviders.all { if let saved = d.stringArray(forKey: Keys.listed(p.id)) { listed[p.id] = saved } }
+        refreshKeys()
+        if model.isEmpty { model = defaultModel(for: provider) }
+        Task {
+            await ModelCatalogFeed.refreshIfNeeded()
+            await refreshLocal()
+        }
     }
 
-    // MARK: - Key
+    // MARK: - Providers, keys, models
 
     var isReady: Bool {
-        guard hasKey || !provider.requiresAPIKey else { return false }
-        return !model.trimmingCharacters(in: .whitespaces).isEmpty && (provider != .custom || !customBaseURL.isEmpty)
+        let p = provider
+        guard !model.trimmingCharacters(in: .whitespaces).isEmpty || p.wire == .appleOnDevice else { return false }
+        switch p.family {
+        case .local: return p.wire != .appleOnDevice || local.appleAvailable
+        case .cloud: return (keyed.contains(p.id) || p.id == "custom") && !baseURL(p).isEmpty
+        }
     }
 
-    /// Saves (or, when empty, removes) this provider's key. Returns an error sentence on failure.
+    func baseURL(_ p: AIProvider) -> String { defaults.string(forKey: Keys.base(p.id)) ?? p.baseURL }
+
+    func setBaseURL(_ url: String, for p: AIProvider) {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == p.baseURL { defaults.removeObject(forKey: Keys.base(p.id)) } else { defaults.set(trimmed, forKey: Keys.base(p.id)) }
+    }
+
+    func hasKey(_ p: AIProvider) -> Bool { keyed.contains(p.id) }
+
+    /// Saves a provider's key. Returns an error sentence on failure.
     @discardableResult
-    func setKey(_ key: String) -> String? {
-        guard let account = provider.keychainAccount else { return nil }
+    func setKey(_ key: String, for p: AIProvider) -> String? {
+        guard let account = p.keychainAccount else { return nil }
         let status = KeychainService.store(key.trimmingCharacters(in: .whitespacesAndNewlines), for: account)
-        refreshKeyState()
-        return status == errSecSuccess ? nil : "Couldn't save the key: \(KeychainService.describe(status))"
+        refreshKeys()
+        guard status == errSecSuccess else { return "Couldn't save the key: \(KeychainService.describe(status))" }
+        Task { await loadModels(for: p) }
+        return nil
     }
 
-    func removeKey() {
-        if let account = provider.keychainAccount { _ = KeychainService.remove(account) }
-        refreshKeyState()
+    func removeKey(for p: AIProvider) {
+        if let account = p.keychainAccount { _ = KeychainService.remove(account) }
+        refreshKeys()
     }
 
-    private func refreshKeyState() {
-        hasKey = provider.keychainAccount.map(KeychainService.has) ?? true
+    private func refreshKeys() {
+        keyed = Set(AIProviders.cloud.filter { $0.keychainAccount.map(KeychainService.has) ?? false }.map(\.id))
+    }
+
+    /// Every model id worth offering for a provider, freshest source first, no repeats.
+    func models(for p: AIProvider) -> [String] {
+        var out: [String] = []
+        var seen = Set<String>()
+        let running = local.running.first { $0.id == p.id }?.models ?? []
+        for id in running + (listed[p.id] ?? []) + (p.catalogKey.map(ModelCatalogFeed.models) ?? []) + p.fallbackModels where seen.insert(id).inserted {
+            out.append(id)
+        }
+        return out
+    }
+
+    func defaultModel(for p: AIProvider) -> String { p.wire == .appleOnDevice ? "apple" : (models(for: p).first ?? "") }
+
+    func loadModels(for p: AIProvider) async {
+        listingProvider = p.id
+        listError = nil
+        defer { listingProvider = nil }
+        let key = p.keychainAccount.flatMap(KeychainService.get)
+        do {
+            let ids = try await ModelLister.list(p, baseURL: baseURL(p), key: key)
+            listed[p.id] = ids
+            defaults.set(ids, forKey: Keys.listed(p.id))
+            if p.id == providerID, model.isEmpty { model = defaultModel(for: p) }
+        } catch {
+            listError = Self.explain(error)
+        }
+    }
+
+    func refreshLocal() async {
+        isScanningLocal = true
+        local = await LocalScan.run()
+        isScanningLocal = false
+        if provider.family == .local, model.isEmpty { model = defaultModel(for: provider) }
+    }
+
+    /// One pick in the quick menu above the chat.
+    struct Choice: Identifiable, Hashable {
+        let providerID: String
+        let model: String
+        let title: String
+        var id: String { "\(providerID)/\(model)" }
+    }
+
+    /// What can answer right now: Apple Intelligence, every model loaded on a local server, and the leading models of
+    /// each provider with a key.
+    var choices: [(section: String, items: [Choice])] {
+        var out: [(String, [Choice])] = []
+        var mac: [Choice] = []
+        if local.appleAvailable { mac.append(Choice(providerID: "apple", model: "apple", title: "Apple Intelligence")) }
+        for server in local.running {
+            mac += server.models.prefix(12).map { Choice(providerID: server.id, model: $0, title: "\($0) · \(server.provider.name)") }
+        }
+        if !mac.isEmpty { out.append(("On this Mac", mac)) }
+        for p in AIProviders.cloud where keyed.contains(p.id) {
+            let ids = Array(models(for: p).prefix(4))
+            if !ids.isEmpty { out.append((p.name, ids.map { Choice(providerID: p.id, model: $0, title: $0) })) }
+        }
+        return out
+    }
+
+    func select(_ c: Choice) {
+        providerID = c.providerID
+        model = c.model
     }
 
     // MARK: - Conversation
@@ -149,46 +244,19 @@ final class ChatModel {
             task = nil
             items.removeAll { if case .activity = $0 { true } else { false } }
         }
-        let client: any LLMToolClient
-        do { client = try makeClient() } catch {
-            items.append(.notice(UUID(), error.localizedDescription))
-            return
-        }
-        let model = model.trimmingCharacters(in: .whitespaces)
-        let specs = registry.tools.map(Self.spec)
-        let readOnly = Set(registry.tools.filter(\.readOnly).map(\.name))
-        let system = LLMMessage(.system, Self.systemPrompt)
-
-        // The reply streams into one bubble per round; a round that only calls tools leaves no empty bubble.
-        var bubble: UUID?
         do {
-            let outcome = try await AgentLoop.run(
-                messages: [system] + transcript,
-                tools: specs,
-                maxRounds: 6,
-                round: { messages, tools in client.streamWithTools(messages: messages, model: model, tools: tools) },
-                execute: { [weak self] call in await self?.execute(call) ?? "Bandalf closed." },
-                parallelSafe: { readOnly.contains($0.name) },
-                onText: { [weak self] delta in
-                    guard let self else { return }
-                    if let id = bubble, let index = items.lastIndex(where: { $0.id == id }),
-                       case .assistant(_, let text) = items[index] {
-                        items[index] = .assistant(id, text + delta)
-                    } else {
-                        let id = UUID()
-                        bubble = id
-                        items.append(.assistant(id, delta))
-                    }
-                },
-                onToolCall: { [weak self] call in
-                    bubble = nil
-                    self?.items.append(.activity(UUID(), Self.activityLine(call.name)))
+            if provider.wire == .appleOnDevice {
+                try await converseOnDevice()
+            } else {
+                let client = try makeClient()
+                do {
+                    try await converse(client, tools: registry.tools.map(Self.spec))
+                } catch where Self.toolsUnsupported(error) {
+                    // Many small local models can't call tools. Rather than fail, hand them a snapshot of the
+                    // network to answer from (read-only, the same tools' output).
+                    items.append(.notice(UUID(), "\(model) can't use tools, so Bandalf gave it a snapshot of your network instead."))
+                    try await converse(client, tools: [], context: await snapshot())
                 }
-            )
-            transcript.append(contentsOf: outcome.appended)
-            // The final answer is what the model said after its last tool round.
-            if let id = bubble, case .assistant(_, let text)? = items.first(where: { $0.id == id }) {
-                transcript.append(LLMMessage(.assistant, text))
             }
         } catch LLMError.cancelled {
             items.append(.notice(UUID(), "Stopped."))
@@ -200,6 +268,86 @@ final class ChatModel {
             items.append(.notice(UUID(), Self.explain(error)))
             closeDanglingTurn()
         }
+    }
+
+    /// The agent loop over one client. The reply streams into one bubble per round; a round that only calls tools
+    /// leaves no empty bubble.
+    private func converse(_ client: any LLMToolClient, tools specs: [LLMToolSpec], context: String? = nil) async throws {
+        let model = model.trimmingCharacters(in: .whitespaces)
+        let readOnly = Set(registry.tools.filter(\.readOnly).map(\.name))
+        var system = Self.systemPrompt
+        if let context { system += "\n\nWhat Bandalf knows right now (you have no tools; answer from this):\n" + context }
+        var bubble: UUID?
+        let outcome = try await AgentLoop.run(
+            messages: [LLMMessage(.system, system)] + transcript,
+            tools: specs,
+            maxRounds: 6,
+            round: { messages, tools in client.streamWithTools(messages: messages, model: model, tools: tools) },
+            execute: { [weak self] call in await self?.execute(call) ?? "Bandalf closed." },
+            parallelSafe: { readOnly.contains($0.name) },
+            onText: { [weak self] delta in
+                guard let self else { return }
+                bubble = append(delta, to: bubble)
+            },
+            onToolCall: { [weak self] call in
+                bubble = nil
+                self?.items.append(.activity(UUID(), Self.activityLine(call.name)))
+            }
+        )
+        transcript.append(contentsOf: outcome.appended)
+        if let id = bubble, case .assistant(_, let text)? = items.first(where: { $0.id == id }) {
+            transcript.append(LLMMessage(.assistant, text))
+        }
+    }
+
+    /// Apple Intelligence: the session runs the tools itself (same handler, same approval cards) and streams text.
+    private func converseOnDevice() async throws {
+        let specs = registry.tools.map(Self.spec)
+        let tools = OnDeviceToolBridge.tools(specs) { [weak self] call in
+            await self?.execute(call) ?? "Bandalf closed."
+        }
+        // The on-device session holds no history of its own: the recent conversation goes in the prompt.
+        let recent = transcript.suffix(8).compactMap { m -> String? in
+            switch m.role {
+            case .user: "Person: \(m.content)"
+            case .assistant: m.content.isEmpty ? nil : "Bandalf: \(m.content)"
+            default: nil
+            }
+        }.joined(separator: "\n")
+        var bubble: UUID?
+        var full = ""
+        for try await delta in OnDeviceLLM(instructions: Self.systemPrompt).streamText(prompt: recent, tools: tools) {
+            full += delta
+            bubble = append(delta, to: bubble)
+        }
+        transcript.append(LLMMessage(.assistant, full))
+    }
+
+    /// Adds streamed text to the current bubble, or starts one. Returns the bubble's id.
+    private func append(_ delta: String, to bubble: UUID?) -> UUID {
+        if let id = bubble, let index = items.lastIndex(where: { $0.id == id }), case .assistant(_, let text) = items[index] {
+            items[index] = .assistant(id, text + delta)
+            return id
+        }
+        let id = UUID()
+        items.append(.assistant(id, delta))
+        return id
+    }
+
+    /// The read-only tools' answers, for a model that can't call them.
+    private func snapshot() async -> String {
+        var parts: [String] = []
+        for name in ["router_status", "quota_status", "security_overview", "list_devices"] {
+            let r = await registry.call(name, [:], client: "Bandalf chat")
+            if r.ok { parts.append("\(name): \(r.text)") }
+        }
+        return parts.joined(separator: "\n")
+    }
+
+    static func toolsUnsupported(_ error: Error) -> Bool {
+        guard case let LLMError.http(status, body)? = error as? LLMError, status == 400 || status == 422 || status == 500 else { return false }
+        let b = body.lowercased()
+        return b.contains("tool") && (b.contains("support") || b.contains("not available") || b.contains("unsupported") || b.contains("jinja"))
     }
 
     /// A failed or stopped turn leaves the person's message without a reply; the next request must still alternate.
@@ -231,20 +379,21 @@ final class ChatModel {
     // MARK: - Client
 
     private func makeClient() throws -> any LLMToolClient {
-        let key = provider.keychainAccount.flatMap(KeychainService.get)
-        if provider.requiresAPIKey, (key ?? "").isEmpty { throw LLMError.notConfigured("Add an API key first (the gear above the chat).") }
-        switch provider {
+        let p = provider
+        let key = p.keychainAccount.flatMap(KeychainService.get)
+        if p.needsKey, p.id != "custom", (key ?? "").isEmpty { throw LLMError.notConfigured("Add a \(p.name) key first (the gear above the chat).") }
+        let base = baseURL(p)
+        switch p.wire {
         case .anthropic:
             // Opus 5.5's default effort is medium; said explicitly. Fallbacks: a network-security question can trip
             // the cyber classifier even when it's about the person's own router, and the API then retries on another
             // model instead of stopping.
-            return AnthropicMessagesClient(apiKey: key ?? "", maxTokens: 32_000, effort: "medium", serverFallbacks: true)
-        case .custom:
-            guard !customBaseURL.isEmpty else { throw LLMError.invalidURL }
-            return OpenAICompatibleClient(baseURL: customBaseURL, apiKey: key)
-        default:
-            guard let base = provider.defaultBaseURL, !base.isEmpty else { throw LLMError.invalidURL }
-            return OpenAICompatibleClient(baseURL: base, apiKey: key, reasoningEffort: provider.defaultReasoningEffort)
+            return AnthropicMessagesClient(baseURL: base, apiKey: key ?? "", maxTokens: 32_000, effort: "medium", serverFallbacks: true)
+        case .openAI:
+            guard !base.isEmpty else { throw LLMError.invalidURL }
+            return OpenAICompatibleClient(baseURL: base, apiKey: key, reasoningEffort: p.id == "gemini" ? "low" : nil)
+        case .appleOnDevice:
+            throw LLMError.unavailable("Apple Intelligence runs without a client.")
         }
     }
 
@@ -278,9 +427,13 @@ final class ChatModel {
     }
 
     static func explain(_ error: Error) -> String {
+        if let url = error as? URLError, [.cannotConnectToHost, .cannotFindHost, .timedOut, .networkConnectionLost].contains(url.code) {
+            return "Couldn't reach the model server (\(url.failingURL?.host() ?? "unknown host")). If it runs on this Mac, start it, then try again."
+        }
         if let error = error as? LLMError {
             switch error {
             case .missingAPIKey: return "Add an API key first (the gear above the chat)."
+            case .http(let status, _) where status == 0: return "Couldn't reach the model server. If it's on this Mac, is it running?"
             case .http(let status, _) where status == 401: return "The provider didn't accept the key (401). Check it in the chat settings."
             case .http(let status, _) where status == 404: return "The provider doesn't know that model (404). Pick another in the chat settings."
             default: break

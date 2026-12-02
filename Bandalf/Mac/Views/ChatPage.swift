@@ -24,7 +24,7 @@ struct ChatPage: View {
                 conversation
                 composer
             } else {
-                ScrollView { ChatSetupCard().padding(24).frame(maxWidth: 560) }
+                ScrollView { ChatSetupCard().padding(24).frame(maxWidth: 620) }
                     .frame(maxWidth: .infinity)
             }
         }
@@ -35,10 +35,30 @@ struct ChatPage: View {
             Mascot.badge.image(height: 28)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Ask Bandalf").font(.headline).foregroundStyle(Palette.ink)
-                Text(chat.isReady ? "\(chat.provider.displayName) · \(chat.model)" : "Bring your own AI key")
+                Text(chat.isReady ? "\(chat.provider.name) · \(chat.provider.wire == .appleOnDevice ? "on this Mac" : chat.model)" : "Pick a model: on this Mac or with your own key")
                     .font(.caption).foregroundStyle(Palette.inkMuted).lineLimit(1)
             }
             Spacer()
+            if !chat.choices.isEmpty {
+                Menu {
+                    ForEach(chat.choices, id: \.section) { group in
+                        Section(group.section) {
+                            ForEach(group.items) { c in
+                                Button {
+                                    chat.select(c)
+                                } label: {
+                                    if c.providerID == chat.providerID && c.model == chat.model { Label(c.title, systemImage: "checkmark") } else { Text(c.title) }
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Label("Model", systemImage: "cpu")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Switch model")
+            }
             if !chat.items.isEmpty {
                 Button("New chat") { chat.newChat() }.buttonStyle(ChipButtonStyle())
             }
@@ -46,7 +66,7 @@ struct ChatPage: View {
                 .buttonStyle(ChipButtonStyle())
                 .help("AI provider, model and key")
                 .popover(isPresented: $showSettings, arrowEdge: .bottom) {
-                    ChatSetupCard().padding(16).frame(width: 420).preferredColorScheme(.dark)
+                    ScrollView { ChatSetupCard().padding(16) }.frame(width: 520, height: 560).preferredColorScheme(.dark)
                 }
         }
         .padding(.horizontal, 24).padding(.vertical, 14)
@@ -94,7 +114,9 @@ struct ChatPage: View {
                     Button(s) { chat.send(s) }.buttonStyle(ChipButtonStyle())
                 }
             }
-            Text("Your question and Bandalf's answers to the tools go to \(chat.provider.displayName). MAC addresses never do.")
+            Text(chat.provider.family == .local
+                 ? "Everything stays on this Mac."
+                 : "Your question and Bandalf's answers to the tools go to \(chat.provider.name). MAC addresses never do.")
                 .font(.caption).foregroundStyle(Palette.inkFaint)
         }
         .padding(.top, 8)
@@ -297,60 +319,133 @@ private struct FlowRow: Layout {
 
 // MARK: - Setup
 
-/// Provider, model and key. The key goes straight to the Keychain and is never shown again.
+/// Settings for Ask Bandalf: a model on this Mac (found automatically), or a cloud provider with your own key.
+/// Model lists come from the provider itself, Operator's daily catalog, or a built-in list; any id can be typed.
 struct ChatSetupCard: View {
     @Environment(ChatModel.self) private var chat
     @State private var key = ""
     @State private var error: String?
+    @State private var base = ""
 
     var body: some View {
         @Bindable var chat = chat
-        Card(title: "AI for Ask Bandalf") {
-            Text("Bandalf uses your own key with the AI provider you choose. It's stored in your Mac's Keychain.")
-                .font(.callout).foregroundStyle(Palette.inkMuted)
-                .fixedSize(horizontal: false, vertical: true)
-            Picker("Provider", selection: $chat.provider) {
-                ForEach(ChatModel.providers) { Text($0.displayName).tag($0) }
-            }
-            HStack {
-                TextField("Model", text: $chat.model).textFieldStyle(.roundedBorder)
-                Menu("Suggestions") {
-                    ForEach(chat.provider.modelSuggestions, id: \.id) { s in
-                        Button(s.label) { chat.model = s.id }
+        VStack(alignment: .leading, spacing: 16) {
+            Card(title: "On this Mac: free and private") {
+                if chat.local.appleAvailable {
+                    localRow(AIProviders.apple, models: ["apple"], subtitle: "Built into macOS")
+                }
+                ForEach(chat.local.running) { server in
+                    localRow(server.provider, models: server.models, subtitle: "\(server.models.count) model\(server.models.count == 1 ? "" : "s") · \(server.provider.baseURL)")
+                }
+                ForEach(chat.local.installedIdle, id: \.id) { p in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(p.name) is installed but not running").font(.callout).foregroundStyle(Palette.ink)
+                        if let note = p.note { Text(note).font(.caption).foregroundStyle(Palette.inkMuted).textSelection(.enabled) }
                     }
+                }
+                if !chat.local.appleAvailable && chat.local.running.isEmpty && chat.local.installedIdle.isEmpty {
+                    Text("No local model found. Install Ollama, LM Studio, llama.cpp, Jan or GPT4All and start its server; Bandalf finds it.")
+                        .font(.caption).foregroundStyle(Palette.inkMuted)
+                }
+                Button(chat.isScanningLocal ? "Looking…" : "Look again") { Task { await chat.refreshLocal() } }
+                    .buttonStyle(ChipButtonStyle()).disabled(chat.isScanningLocal)
+            }
+
+            Card(title: "Cloud: bring your own key") {
+                Picker("Provider", selection: Binding(get: { cloudSelection }, set: { chat.providerID = $0; key = ""; error = nil; base = chat.baseURL(chat.provider) })) {
+                    ForEach(AIProviders.cloudGroups, id: \.maker) { group in
+                        Section(group.maker) {
+                            ForEach(group.providers) { p in
+                                Text(chat.hasKey(p) ? "\(p.name)  ✓" : p.name).tag(p.id)
+                            }
+                        }
+                    }
+                }
+                let p = AIProviders.provider(cloudSelection) ?? AIProviders.cloud[0]
+                if let note = p.note { Text(note).font(.caption).foregroundStyle(Palette.inkMuted) }
+                if p.needsKey {
+                    if chat.hasKey(p) {
+                        HStack {
+                            Label("Key saved in Keychain", systemImage: "key.fill").foregroundStyle(Palette.elven)
+                            Spacer()
+                            Button("Remove key") { chat.removeKey(for: p) }.buttonStyle(ChipButtonStyle())
+                        }
+                    } else {
+                        HStack {
+                            SecureField(p.id == "custom" ? "API key (optional)" : p.keyHint, text: $key).textFieldStyle(.roundedBorder).onSubmit { save(p) }
+                            Button("Save") { save(p) }.buttonStyle(ChipButtonStyle(prominent: true))
+                                .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty)
+                        }
+                        if let url = p.keyURL.flatMap(URL.init(string:)) {
+                            Link("Get a \(p.name) key ↗", destination: url).font(.caption)
+                        }
+                    }
+                }
+                HStack {
+                    TextField("Model id", text: $chat.model).textFieldStyle(.roundedBorder)
+                        .disabled(chat.providerID != p.id)
+                    Menu("Models") {
+                        let ids = chat.models(for: p)
+                        if ids.isEmpty { Text("Save a key, then Load") }
+                        ForEach(ids.prefix(40), id: \.self) { id in Button(id) { chat.providerID = p.id; chat.model = id } }
+                    }
+                    .fixedSize()
+                    Button(chat.listingProvider == p.id ? "Loading…" : "Load") { Task { await chat.loadModels(for: p) } }
+                        .buttonStyle(ChipButtonStyle())
+                        .disabled(chat.listingProvider != nil || (p.needsKey && p.id != "custom" && !chat.hasKey(p)))
+                        .help("Ask \(p.name) which models your key can use")
+                }
+                DisclosureGroup("Address") {
+                    HStack {
+                        TextField(p.baseURL.isEmpty ? "https://…/v1" : p.baseURL, text: $base).textFieldStyle(.roundedBorder)
+                            .onSubmit { chat.setBaseURL(base, for: p) }
+                        Button("Use") { chat.setBaseURL(base, for: p) }.buttonStyle(ChipButtonStyle())
+                    }
+                    Text("OpenAI-compatible base URL, the part before /chat/completions.").font(.caption).foregroundStyle(Palette.inkFaint)
+                }
+                .font(.caption)
+                if let e = error ?? chat.listError { Text(e).font(.caption).foregroundStyle(Palette.mordor) }
+            }
+            Text("Model lists refresh daily from Operator's catalog and from each provider. Any model id can be typed.")
+                .font(.caption).foregroundStyle(Palette.inkFaint)
+        }
+        .task { await chat.refreshLocal() }
+        .onAppear { base = chat.baseURL(AIProviders.provider(cloudSelection) ?? AIProviders.cloud[0]) }
+    }
+
+    /// The cloud picker shows the current provider when it's a cloud one, else the last cloud one used.
+    private var cloudSelection: String {
+        chat.provider.family == .cloud ? chat.providerID : (UserDefaults.standard.string(forKey: "chat.lastCloud") ?? "anthropic")
+    }
+
+    private func localRow(_ p: AIProvider, models: [String], subtitle: String) -> some View {
+        let active = chat.providerID == p.id
+        return HStack(spacing: 10) {
+            Image(systemName: p.wire == .appleOnDevice ? "apple.logo" : "desktopcomputer")
+                .foregroundStyle(active ? Palette.elven : Palette.inkMuted).frame(width: 18)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(p.name).foregroundStyle(Palette.ink)
+                Text(subtitle).font(.caption).foregroundStyle(Palette.inkFaint).lineLimit(1)
+            }
+            Spacer()
+            if p.wire == .appleOnDevice {
+                Button(active ? "In use" : "Use") { chat.providerID = p.id; chat.model = "apple" }
+                    .buttonStyle(ChipButtonStyle(prominent: !active)).disabled(active)
+            } else {
+                Menu(active ? chat.model : "Use a model") {
+                    ForEach(models, id: \.self) { m in Button(m) { chat.providerID = p.id; chat.model = m } }
                 }
                 .fixedSize()
-                .disabled(chat.provider.modelSuggestions.isEmpty)
             }
-            if chat.provider == .custom {
-                TextField("Base URL (OpenAI-compatible, e.g. http://localhost:11434/v1)", text: $chat.customBaseURL)
-                    .textFieldStyle(.roundedBorder)
-            }
-            if chat.provider.requiresAPIKey {
-                if chat.hasKey {
-                    HStack {
-                        Label("Key saved in Keychain", systemImage: "key.fill").foregroundStyle(Palette.elven)
-                        Spacer()
-                        Button("Remove key") { chat.removeKey() }.buttonStyle(ChipButtonStyle())
-                    }
-                } else {
-                    HStack {
-                        SecureField(chat.provider.keyHint, text: $key).textFieldStyle(.roundedBorder)
-                            .onSubmit(save)
-                        Button("Save", action: save).buttonStyle(ChipButtonStyle(prominent: true))
-                            .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                    if let url = chat.provider.getKeyURL.flatMap(URL.init(string:)) {
-                        Link("Get a key from \(chat.provider.displayName) ↗", destination: url).font(.caption)
-                    }
-                }
-            }
-            if let error { Text(error).font(.caption).foregroundStyle(Palette.mordor) }
         }
     }
 
-    private func save() {
-        error = chat.setKey(key)
-        if error == nil { key = "" }
+    private func save(_ p: AIProvider) {
+        error = chat.setKey(key, for: p)
+        if error == nil {
+            key = ""
+            chat.providerID = p.id
+            UserDefaults.standard.set(p.id, forKey: "chat.lastCloud")
+        }
     }
 }

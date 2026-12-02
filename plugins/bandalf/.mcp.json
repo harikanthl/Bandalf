@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "bandalf": {
+      "type": "http",
+      "url": "http://127.0.0.1:7848/mcp",
+      "headersHelper": "${CLAUDE_PLUGIN_ROOT}/scripts/bandalf-auth-headers.sh"
+    }
+  }
+}

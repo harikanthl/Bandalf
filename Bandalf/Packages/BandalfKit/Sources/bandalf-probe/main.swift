@@ -3,14 +3,46 @@
 // bandalf-probe — check a router adapter against a real router from the terminal.
 //
 //   swift run bandalf-probe [--host 192.168.31.1] [--user admin] [--pin <sha256>] [--watch <seconds>]
+//   swift run bandalf-probe discover     (Bonjour + SSDP + maker lookup, no router login)
 //
 // The password is read from the terminal without echo. It is sent only to the router and never stored or printed.
 
 import BandalfCore
 import Darwin
+import Discovery
 import Foundation
 import RouterKit
 import SecurityKit
+
+if CommandLine.arguments.dropFirst().first == "integrity" {
+    let dns = await NetworkIntegrity.checkDNS()
+    print("DNS: not-found rewritten → \(dns.nxdomainRewritten.isEmpty ? "no" : dns.nxdomainRewritten.joined(separator: ","))  forged → \(dns.forged.isEmpty ? "none" : "\(dns.forged)")")
+    if let w = NetworkIntegrity.wifi() { print("Wi-Fi: \(w.security) (rank \(w.rank)), weaker twins: \(w.twins)") } else { print("Wi-Fi: not on Wi-Fi") }
+    let table = NetworkIntegrity.readARP()
+    print("ARP: \(table.count) entries; impostors of 192.168.31.1: \(NetworkIntegrity.impostors(table: table, gateway: "192.168.31.1"))")
+    exit(0)
+}
+
+if CommandLine.arguments.dropFirst().first == "discover" {
+    await discoverCommand()
+    exit(0)
+}
+
+func discoverCommand() async {
+    var t = Date()
+    let bonjour = await BonjourScan.run()
+    print("Bonjour: \(bonjour.count) hosts in \(String(format: "%.1f", -t.timeIntervalSinceNow))s")
+    for (ip, c) in bonjour.sorted(by: { $0.key < $1.key }) { print("  \(ip)  \(c.model ?? "-")  \(c.services.joined(separator: " "))") }
+    t = Date()
+    let upnp = await SSDPScan.run()
+    print("SSDP: \(upnp.count) hosts in \(String(format: "%.1f", -t.timeIntervalSinceNow))s")
+    for (ip, d) in upnp.sorted(by: { $0.key < $1.key }) { print("  \(ip)  \(d.manufacturer ?? "-") / \(d.modelName ?? "-")") }
+    t = Date()
+    let dir = FileManager.default.temporaryDirectory.appending(path: "bandalf-probe")
+    let registry = OUIRegistry(cacheDirectory: dir)
+    let apple = await registry.vendor(for: DeviceID(mac: "00:1c:b3:00:00:00")!)
+    print("Maker lookup: 00:1C:B3 → \(apple ?? "nil") in \(String(format: "%.1f", -t.timeIntervalSinceNow))s")
+}
 
 struct Options {
     var host = "192.168.31.1"

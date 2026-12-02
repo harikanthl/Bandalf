@@ -261,17 +261,7 @@ private struct DeviceRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// Best guess from the name; a proper device-type classifier (mDNS, vendor, DHCP) replaces this later.
-    private var icon: Fluent {
-        let n = row.name.lowercased()
-        if n.contains("settop") || n.contains("tv") || n.contains("chromecast") || n.contains("firestick") { return .television }
-        if n.contains("playstation") || n.contains("xbox") || n.contains("switch") { return .videoGame }
-        if n.contains("iphone") || n.contains("android") || n.contains("galaxy") || n.contains("pixel") || n.contains("phone") { return .mobilePhone }
-        if n.contains("mac") || n.contains("book") || n.contains("thinkpad") || n.contains("laptop") || n.contains("omarchy") { return .laptop }
-        if row.isWired { return .desktop }
-        if row.id.isPrivateAddress { return .mobilePhone } // phones are the usual private-MAC devices
-        return .desktop
-    }
+    private var icon: DeviceArt { DeviceGlyph.for(row) }
 }
 
 /// Download (Aether) and upload (Frost) share of today's usage, scaled against the busiest device.

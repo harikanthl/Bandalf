@@ -7,6 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D8BC74D753D4F9F3F3AE0EBB /* UsageInsights.swift in Sources */ = {isa = PBXBuildFile; fileRef = 294EF5583E39ED243FCCA206 /* UsageInsights.swift */; };
+		F087B7CFBA065560F94A15EC /* AIProviders.swift in Sources */ = {isa = PBXBuildFile; fileRef = E89FBD7318C3AABC9935A98A /* AIProviders.swift */; };
+		8688E584DFB6460DA65CC74C /* Discovery in Frameworks */ = {isa = PBXBuildFile; productRef = 5CF703E002805D89C518AB17 /* Discovery */; };
+		ADBFDF0A20BB73BF0909A94B /* IslandView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D26EC9FD7CCD4BEF7EA1497 /* IslandView.swift */; };
+		504506750166BC9FCEFB3649 /* IslandController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B25398C6E4BFB9517B5F3B57 /* IslandController.swift */; };
 		015AB9CBD3529A7E7CE7CF86 /* OperatorLLM in Frameworks */ = {isa = PBXBuildFile; productRef = 211B21101CCEBD36B90D6306 /* OperatorLLM */; };
 		5CEB3FD0FBB4EBE3CFE410F1 /* ChatPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66744998AE60E829075B3B63 /* ChatPage.swift */; };
 		A403E0E2690B144112521355 /* ChatModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 398CD42D62931482755800FA /* ChatModel.swift */; };
@@ -42,6 +47,10 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		294EF5583E39ED243FCCA206 /* UsageInsights.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageInsights.swift; sourceTree = "<group>"; };
+		E89FBD7318C3AABC9935A98A /* AIProviders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIProviders.swift; sourceTree = "<group>"; };
+		2D26EC9FD7CCD4BEF7EA1497 /* IslandView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Island/IslandView.swift; sourceTree = "<group>"; };
+		B25398C6E4BFB9517B5F3B57 /* IslandController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Island/IslandController.swift; sourceTree = "<group>"; };
 		66744998AE60E829075B3B63 /* ChatPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatPage.swift; sourceTree = "<group>"; };
 		398CD42D62931482755800FA /* ChatModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatModel.swift; sourceTree = "<group>"; };
 		1C776370BE53D32CEA4C4175 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -81,6 +90,7 @@
 				6D7E91BBA5F0DDA78C6F35B0 /* BandalfCore in Frameworks */,
 				302897B1166B6DD62AB4E210 /* RouterKit in Frameworks */,
 				A74DD1FA41205AEB76200EA5 /* SecurityKit in Frameworks */,
+				8688E584DFB6460DA65CC74C /* Discovery in Frameworks */,
 				015AB9CBD3529A7E7CE7CF86 /* OperatorLLM in Frameworks */,
 				0CA8F9F9F07A2E1C29BD0983 /* BandalfStore in Frameworks */,
 			);
@@ -153,6 +163,7 @@
 				AC1B3E77DCCD534F0B98CBCF /* AgentApprovals.swift */,
 				9850B007C80DF535F7020CE0 /* AgentServer.swift */,
 				398CD42D62931482755800FA /* ChatModel.swift */,
+				E89FBD7318C3AABC9935A98A /* AIProviders.swift */,
 				9ABE1E550BC0972A3A987C47 /* BandalfTools.swift */,
 				2EFFD9C4887DF3D04604A94A /* ToolRegistry.swift */,
 			);
@@ -178,6 +189,9 @@
 			children = (
 				5294BA25A5C7106513D3C868 /* AssistantsSettings.swift */,
 				66744998AE60E829075B3B63 /* ChatPage.swift */,
+				294EF5583E39ED243FCCA206 /* UsageInsights.swift */,
+				2D26EC9FD7CCD4BEF7EA1497 /* IslandView.swift */,
+				B25398C6E4BFB9517B5F3B57 /* IslandController.swift */,
 				CDB97F7EBA3274C48A95594C /* MainWindow.swift */,
 				6D71FD18CD0335E6E2855040 /* MenuPanel.swift */,
 				AAFE0C9F3F923E21911EA89D /* NetworkMap.swift */,
@@ -225,6 +239,7 @@
 				B8CE67155EF955EAE0DD6DB4 /* RouterKit */,
 				53D87C52FCB28D4B53C4171E /* SecurityKit */,
 				CDFB52F8249D904E351F4871 /* BandalfStore */,
+				5CF703E002805D89C518AB17 /* Discovery */,
 				211B21101CCEBD36B90D6306 /* OperatorLLM */,
 			);
 			productName = BandalfMac;
@@ -320,9 +335,13 @@
 				B052BA587DC4E89E57BD4D39 /* AgentApprovals.swift in Sources */,
 				F657C39D22AAE98DCE0BC258 /* AgentServer.swift in Sources */,
 				A403E0E2690B144112521355 /* ChatModel.swift in Sources */,
+				F087B7CFBA065560F94A15EC /* AIProviders.swift in Sources */,
 				0DB0D9EA0D7580F1C11CE8DA /* AlertCenter.swift in Sources */,
 				8B26883B5193541B275A4382 /* AssistantsSettings.swift in Sources */,
 				5CEB3FD0FBB4EBE3CFE410F1 /* ChatPage.swift in Sources */,
+				D8BC74D753D4F9F3F3AE0EBB /* UsageInsights.swift in Sources */,
+				ADBFDF0A20BB73BF0909A94B /* IslandView.swift in Sources */,
+				504506750166BC9FCEFB3649 /* IslandController.swift in Sources */,
 				38FB4CE4FADAB9F63D5BBF52 /* BandalfMacApp.swift in Sources */,
 				2DBC18050E369A2310BB3AE3 /* BandalfTools.swift in Sources */,
 				F20BCB3C0D2F204EBE7E9E4C /* Fluent.swift in Sources */,
@@ -549,6 +568,7 @@
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_FILE = Mac/Info.plist;
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Bandalf is free software, licensed under the GNU GPL v3 or later.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Bandalf talks to your router and finds the devices on your home network so it can show who is using your data and keep them safe.";
@@ -570,6 +590,7 @@
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_FILE = Mac/Info.plist;
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Bandalf is free software, licensed under the GNU GPL v3 or later.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Bandalf talks to your router and finds the devices on your home network so it can show who is using your data and keep them safe.";
@@ -647,6 +668,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 215F49ABF5E45D56B857F535 /* XCLocalSwiftPackageReference "Packages/BandalfKit" */;
 			productName = OperatorLLM;
+		};
+		5CF703E002805D89C518AB17 /* Discovery */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 215F49ABF5E45D56B857F535 /* XCLocalSwiftPackageReference "Packages/BandalfKit" */;
+			productName = Discovery;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -68,7 +68,7 @@ public actor JioAirFiberAdapter: RouterAdapter {
             let ips = JioParse.addresses(lease.ipv4Address) + JioParse.addresses(lease.ipv6Address)
             byID[id] = ClientSnapshot(
                 id: id,
-                hostname: lease.hostName?.isEmpty == false ? lease.hostName : nil,
+                hostname: JioAirFiberAdapter.realHostname(lease.hostName),
                 ipv4: ips.first(where: { !$0.contains(":") }),
                 ipv6: ips.filter { $0.contains(":") },
                 medium: .wired // until the Wi-Fi list says otherwise (a stale lease also lands here)
@@ -190,5 +190,12 @@ public actor JioAirFiberAdapter: RouterAdapter {
             throw RouterError.rpc(code: code, message: envelope.message ?? "")
         }
         return envelope.results
+    }
+
+    /// The router fills unknown hostnames with placeholders; those aren't names.
+    static func realHostname(_ raw: String?) -> String? {
+        guard let h = raw?.trimmingCharacters(in: .whitespaces), !h.isEmpty else { return nil }
+        let placeholders = ["not available", "unknown", "n/a", "*", "-", "none"]
+        return placeholders.contains(h.lowercased()) ? nil : h
     }
 }

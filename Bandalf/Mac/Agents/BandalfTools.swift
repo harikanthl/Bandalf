@@ -39,6 +39,10 @@ extension ToolRegistry {
                                    "step": Schema.string("Bucket size (default: hour for periods up to 2 days, else day).", enum: ["hour", "day"])],
                       readOnly: true) { [unowned self] args in try series(args) },
 
+            AgentTool(name: "security_overview", title: "Security at a glance",
+                      description: "The network's security in one view: a level (good, watch, act), a plain headline, and counts of actively exploited flaws (CISA KEV), serious findings, devices not yet marked as the person's own, things reachable from the internet, services without post-quantum key exchange, days since the last scan, and checks that couldn't run. Start here for any safety question.",
+                      readOnly: true) { [unowned self] _ in securityOverview() },
+
             AgentTool(name: "list_findings", title: "List security findings",
                       description: "Open security findings from the last scans, worst first (an actively exploited vulnerability counts as critical), plus whether a scan is running and when the last one ran.",
                       properties: ["min_severity": Schema.string("Leave out lower ones (default: info, i.e. all).", enum: ["info", "low", "medium", "high", "critical"])],
@@ -171,7 +175,26 @@ extension ToolRegistry {
                                 "metered": r.isMeasured, "today": Self.bytes(r.today), "cycle": Self.bytes(r.cycle),
                                 "private_address": r.id.isPrivateAddress]
         if let ip = r.ipv4 { d["ipv4"] = ip }
+        if let p = r.profile {
+            d["kind"] = p.kind.rawValue
+            if let v = p.vendor { d["maker"] = v }
+            if let m = p.model { d["model"] = m }
+            // Announced by the device itself: untrusted, like its name.
+            if let n = p.announcedName { d["announced_name"] = n }
+        }
         return d
+    }
+
+    private func securityOverview() -> [String: Any] {
+        let p = security.posture(untrustedDevices: monitor.untrusted.count)
+        let level = switch p.level { case .good: "good"; case .watch: "watch"; case .act: "act" }
+        var out: [String: Any] = ["level": level, "headline": p.headline, "exploited": p.exploited, "serious": p.serious,
+                                  "untrusted_devices": p.untrustedDevices, "exposed_to_internet": p.exposed,
+                                  "not_quantum_ready": p.notQuantumReady, "checks_that_could_not_run": p.scannerProblems]
+        out["days_since_scan"] = p.scanAgeDays ?? NSNull()
+        out["untrusted"] = monitor.untrusted.map { ["id": Self.publicID($0.id), "name": $0.name, "kind": $0.profile?.kind.rawValue ?? "unknown",
+                                                    "maker": $0.profile?.vendor ?? NSNull()] as [String: Any] }
+        return out
     }
 
     private func listDevices(onlineOnly: Bool) -> [String: Any] {

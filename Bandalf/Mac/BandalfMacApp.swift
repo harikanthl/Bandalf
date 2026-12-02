@@ -13,6 +13,7 @@ final class AppState {
     let tools: ToolRegistry
     let agents: AgentServer
     let chat: ChatModel
+    let island: IslandController
 
     init() {
         let dir = URL.applicationSupportDirectory.appending(path: "Bandalf", directoryHint: .isDirectory)
@@ -38,6 +39,8 @@ final class AppState {
         tools = ToolRegistry(monitor: monitor, security: security, alerts: alerts)
         agents = AgentServer(registry: tools)
         chat = ChatModel(registry: tools)
+        // The notch island (or a top-centre pill on Macs without a notch).
+        island = IslandController(monitor: monitor, security: security, alerts: alerts)
         agents.start()
     }
 }
@@ -55,8 +58,7 @@ struct BandalfMacApp: App {
                 .environment(app.security)
                 .environment(app.alerts)
         } label: {
-            Image(systemName: "wand.and.sparkles")
-                .accessibilityLabel("Bandalf")
+            MenuBarLabel(island: app.island)
         }
         .menuBarExtraStyle(.window)
 
@@ -87,5 +89,26 @@ struct BandalfMacApp: App {
         .windowResizability(.contentMinSize)
         .defaultSize(width: 640, height: 720)
         .defaultLaunchBehavior(.suppressed)
+    }
+}
+
+/// The menu bar icon. Also where the notch island gets its way to open the main window: SwiftUI's `openWindow` is
+/// only available inside a scene, and this label is the one view that exists from launch.
+private struct MenuBarLabel: View {
+    let island: IslandController
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        // Bandalf's silhouette as a template image, so macOS tints it for light and dark menu bars.
+        Image("MenuBarIcon")
+            .renderingMode(.template)
+            .accessibilityLabel("Bandalf")
+            .onAppear {
+                island.openMain = { openWindow(id: "main") }
+                #if DEBUG
+                // Development: `open Bandalf.app --args -debug.section Usage` opens the window on that page.
+                if UserDefaults.standard.string(forKey: "debug.section") != nil { openWindow(id: "main") }
+                #endif
+            }
     }
 }

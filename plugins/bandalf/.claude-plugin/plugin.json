@@ -1,0 +1,11 @@
+{
+  "name": "bandalf",
+  "version": "0.1.0",
+  "description": "Your home network in Claude Code: data use per device, plan forecast and security findings from the Bandalf Mac app (local MCP server, passcode read from your Keychain).",
+  "license": "GPL-3.0-or-later",
+  "homepage": "https://github.com/harikanthl/Bandalf",
+  "author": {
+    "name": "Bandalf contributors",
+    "url": "https://github.com/harikanthl/Bandalf"
+  }
+}

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import BandalfCore
 import BandalfStore
+import Discovery
 import Foundation
 import Observation
 import RouterKit
+import SecurityKit
 
 /// The hub's live state: polls the router every minute, records usage in SQLite, raises alerts, exposes what the UI shows.
 @Observable
@@ -24,6 +26,10 @@ final class Monitor {
         let isOnline: Bool
         let today: ByteCounters
         let cycle: ByteCounters
+        /// What LAN discovery learned (maker, model, kind); nil until the first scan.
+        var profile: DeviceProfile? = nil
+        /// The router-reported hostname, for classification (the name may be the person's own).
+        var hostname: String? = nil
     }
 
     private(set) var phase: Phase
@@ -47,11 +53,40 @@ final class Monitor {
     private var adapter: JioAirFiberAdapter?
     private var pollTask: Task<Void, Never>?
 
+    /// Devices the person has said are theirs. The first time Bandalf sees the network, everything already on it is
+    /// trusted (it was there before Bandalf); devices that join later stay untrusted until the person taps Trust.
+    private(set) var trusted: Set<DeviceID> = []
+    private var trustBaselineDone = UserDefaults.standard.bool(forKey: "trust.baselineDone")
+    var untrusted: [Row] { rows.filter { !trusted.contains($0.id) } }
+
+    func trust(_ id: DeviceID) {
+        trusted.insert(id)
+        saveTrusted()
+    }
+
+    func distrust(_ id: DeviceID) {
+        trusted.remove(id)
+        saveTrusted()
+    }
+
+    private func saveTrusted() {
+        UserDefaults.standard.set(trusted.map(\.mac).sorted(), forKey: "trust.devices")
+    }
+
+    /// LAN discovery results by device (saved between launches).
+    private(set) var profiles: [DeviceID: DeviceProfile] = [:]
+    private(set) var isDiscovering = false
+    private(set) var lastDiscovery: Date?
+    @ObservationIgnored let ouiRegistry = OUIRegistry(cacheDirectory: Monitor.supportDirectory)
+    static let discoveryInterval: TimeInterval = 30 * 60
+
     init(store: BandalfStore, alerts: AlertCenter) {
         self.store = store
         self.alerts = alerts
         config = RouterConfig.load()
         phase = .needsSetup
+        profiles = Self.loadProfiles()
+        trusted = Set((UserDefaults.standard.stringArray(forKey: "trust.devices") ?? []).compactMap(DeviceID.init(mac:)))
         refreshViews()
         if config.isConfigured { start() }
     }
@@ -118,10 +153,28 @@ final class Monitor {
             lastUpdate = snap.takenAt
             phase = .live
             refreshViews()
+            if !trustBaselineDone {
+                trusted.formUnion(rows.map(\.id))
+                saveTrusted()
+                trustBaselineDone = true
+                UserDefaults.standard.set(true, forKey: "trust.baselineDone")
+            }
+
+            watchForImpostors()
 
             // Alerts: never announce "new devices" on the very first poll (everything is new then).
             let newDevices = known.isEmpty ? [] : snap.clients.map(\.id).filter { !known.contains($0) }
-            let names = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.name) })
+            // Find out what new devices are before announcing them ("Samsung · Phone" beats a bare MAC). Otherwise
+            // rediscover now and then, in the background.
+            if !newDevices.isEmpty {
+                await discover()
+            } else if lastDiscovery.map({ Date().timeIntervalSince($0) > Self.discoveryInterval }) ?? true {
+                Task { await discover() }
+            }
+            var names = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.name) })
+            for id in newDevices {
+                if let summary = profiles[id]?.summary { names[id] = "\(names[id] ?? id.mac) (\(summary))" }
+            }
             alerts.evaluate(newDevices: newDevices, deltas: deltas, names: names,
                             cycleStart: cyclePeriod.start, cycleUsed: cycleTotal.total, cap: config.cycle.capBytes)
         } catch {
@@ -148,7 +201,72 @@ final class Monitor {
         hosts.insert(config.host)
         let labels = Dictionary(rows.compactMap { r in r.ipv4.map { ($0, r.name) } }, uniquingKeysWith: { a, _ in a })
         let v6 = rows.map { (name: $0.name, ipv6: ipv6ByDevice[$0.id] ?? []) }
-        return .init(hosts: hosts.sorted(), labels: labels, ipv6: v6)
+        return .init(hosts: hosts.sorted(), labels: labels, ipv6: v6, routerHost: config.host, routerUser: config.username)
+    }
+
+    /// Something on the LAN claiming the router's hardware address is the classic man-in-the-middle setup. Checked
+    /// every poll (reading the ARP table is cheap) and announced once per set of impostors.
+    @ObservationIgnored private var lastImpostors: [String] = []
+    private func watchForImpostors() {
+        let host = config.host
+        Task.detached(priority: .utility) {
+            let fakes = NetworkIntegrity.impostors(table: NetworkIntegrity.readARP(), gateway: host)
+            await MainActor.run {
+                if !fakes.isEmpty, fakes != self.lastImpostors {
+                    self.alerts.raise(title: "A device is pretending to be your router",
+                                      body: "\(fakes.joined(separator: ", ")) is using your router's hardware address. Open Bandalf's Security page.")
+                }
+                self.lastImpostors = fakes
+            }
+        }
+    }
+
+    /// Bonjour + SSDP + maker lookup for every known device. Safe to call often; overlapping calls are skipped.
+    func discover() async {
+        guard !isDiscovering else { return }
+        isDiscovering = true
+        defer { isDiscovering = false }
+        let devices = rows.map { LANScan.Device(id: $0.id, hostname: $0.hostname, ipv4: $0.ipv4, isWired: $0.isWired) }
+        let found = await LANScan.profiles(for: devices, registry: ouiRegistry)
+        for (id, fresh) in found {
+            // Keep what an earlier scan learned if this one heard nothing (a sleeping phone doesn't announce).
+            let old = profiles[id]
+            profiles[id] = DeviceProfile(vendor: fresh.vendor ?? old?.vendor, model: fresh.model ?? old?.model,
+                                         announcedName: fresh.announcedName ?? old?.announcedName,
+                                         services: fresh.services.isEmpty ? (old?.services ?? []) : fresh.services,
+                                         kind: fresh.kind == .unknown ? (old?.kind ?? .unknown) : fresh.kind, updated: fresh.updated)
+        }
+        lastDiscovery = .now
+        Self.saveProfiles(profiles)
+        refreshViews()
+    }
+
+    /// The person's name for it, else its own hostname, else what discovery learned ("Samsung phone",
+    /// "Amazon device"), else a plain description. Placeholder hostnames from routers don't count.
+    static func name(for d: DeviceRecordSummary, profile: DeviceProfile?) -> String {
+        if let custom = d.customName, !custom.isEmpty { return custom }
+        if let host = d.hostname, !host.isEmpty, !["not available", "unknown", "n/a"].contains(host.lowercased()) { return host }
+        if let announced = profile?.announcedName, !announced.isEmpty { return announced }
+        let kind = profile?.kind ?? .unknown
+        let what = kind == .unknown ? "device" : kind.label.lowercased()
+        if let vendor = profile?.vendor { return "\(DeviceClassifier.shortVendor(vendor)) \(what)" }
+        return d.id.isPrivateAddress ? "Private-address \(what)" : "Unknown \(what) (\(d.id.mac.suffix(5)))"
+    }
+
+    static var supportDirectory: URL {
+        URL.applicationSupportDirectory.appending(path: "Bandalf", directoryHint: .isDirectory)
+    }
+    private static var profilesURL: URL { supportDirectory.appending(path: "device-profiles.json") }
+
+    private static func loadProfiles() -> [DeviceID: DeviceProfile] {
+        guard let data = try? Data(contentsOf: profilesURL),
+              let byMAC = try? JSONDecoder().decode([String: DeviceProfile].self, from: data) else { return [:] }
+        return Dictionary(uniqueKeysWithValues: byMAC.compactMap { k, v in DeviceID(mac: k).map { ($0, v) } })
+    }
+
+    private static func saveProfiles(_ profiles: [DeviceID: DeviceProfile]) {
+        let byMAC = Dictionary(uniqueKeysWithValues: profiles.map { ($0.key.mac, $0.value) })
+        if let data = try? JSONEncoder().encode(byMAC) { try? data.write(to: profilesURL, options: .atomic) }
     }
 
     private func refreshViews() {
@@ -156,8 +274,9 @@ final class Monitor {
               let today = try? store.usageByDevice(in: todayPeriod),
               let cycle = try? store.usageByDevice(in: cyclePeriod) else { return }
         rows = devices.map { d in
-            Row(id: d.id, name: d.displayName, ipv4: d.ipv4, isWired: d.isWired, isMeasured: d.isMeasured,
-                isOnline: onlineIDs.contains(d.id), today: today[d.id] ?? .zero, cycle: cycle[d.id] ?? .zero)
+            Row(id: d.id, name: Self.name(for: d, profile: profiles[d.id]), ipv4: d.ipv4, isWired: d.isWired, isMeasured: d.isMeasured,
+                isOnline: onlineIDs.contains(d.id), today: today[d.id] ?? .zero, cycle: cycle[d.id] ?? .zero,
+                profile: profiles[d.id], hostname: d.hostname)
         }
         .sorted { ($0.today.total, $0.cycle.total, $0.name) > ($1.today.total, $1.cycle.total, $1.name) }
         todayTotal = today.values.reduce(.zero, +)

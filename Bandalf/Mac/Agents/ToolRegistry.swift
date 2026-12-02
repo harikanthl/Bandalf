@@ -104,8 +104,9 @@ final class ToolRegistry {
     and security checks run with open-source tools (osquery, nuclei with the CISA Known Exploited Vulnerabilities list,
     a port probe, UPnP and IPv6 exposure checks, post-quantum readiness of SSH and TLS).
 
-    Start with router_status (is Bandalf connected, which plan) and quota_status (used, cap, forecast). list_devices
-    gives each device's id, name and today's and this cycle's usage; get_usage and usage_series go deeper, for the
+    Start with router_status (is Bandalf connected, which plan) and quota_status (used, cap, forecast); for safety
+    questions start with security_overview. list_devices
+    gives each device's id, name, kind and maker (when Bandalf has identified it) and today's and this cycle's usage; get_usage and usage_series go deeper, for the
     household or one device. list_findings shows open security findings, worst first; explain_finding gives one in full
     with the fix. run_security_scan starts a fresh scan of the network (the person approves it on their Mac; it takes
     a few minutes). rename_device gives a device a friendly name (also approved).

@@ -197,7 +197,7 @@ struct Graph {
         let kind: Kind
         let name: String
         let subtitle: String?
-        let glyph: Fluent?
+        let glyph: DeviceArt?
         let isOnline: Bool
         let isMeasured: Bool
         let size: CGFloat
@@ -242,7 +242,7 @@ struct Graph {
             let f = byTarget(r.ipv4)
             let size = 38 + 30 * CGFloat((Double(r.cycle.total) / peak).squareRoot())
             nodes.append(Node(id: r.id.mac, kind: .device, name: r.name, subtitle: r.ipv4,
-                              glyph: DeviceGlyph.for(name: r.name, isWired: r.isWired, isPrivate: r.id.isPrivateAddress),
+                              glyph: DeviceGlyph.for(r),
                               isOnline: r.isOnline, isMeasured: r.isMeasured, size: size, down: rate.down, up: rate.up,
                               today: r.today.total, findings: f))
             links.append(Link(from: NetworkMapPage.routerID, to: r.id.mac, down: rate.down, up: rate.up,

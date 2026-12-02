@@ -17,7 +17,10 @@ struct AssistantsCard: View {
 
     private var clients: [Client] {
         [
-            Client(id: "claude-code", name: "Claude Code", hint: "Run this in Terminal.") {
+            Client(id: "claude-plugin", name: "Claude Code plugin", hint: "Adds Bandalf's tools and /bandalf: skills. Reads the passcode from your Keychain.") {
+                "claude plugin marketplace add harikanthl/Bandalf && claude plugin install bandalf@bandalf"
+            },
+            Client(id: "claude-code", name: "Claude Code (tools only)", hint: "Run this in Terminal.") {
                 "claude mcp add --transport http bandalf \(AgentServer.mcpURL)"
             },
             Client(id: "claude-desktop", name: "Claude Desktop", hint: "Add to claude_desktop_config.json (needs Node).") {
@@ -25,7 +28,28 @@ struct AssistantsCard: View {
                 {"mcpServers": {"bandalf": {"command": "npx", "args": ["-y", "mcp-remote", "\(AgentServer.mcpURL)"]}}}
                 """
             },
-            Client(id: "cursor", name: "Cursor, Codex & others", hint: "Any client that takes an HTTP MCP address.") {
+            Client(id: "codex", name: "OpenAI Codex CLI", hint: "Run this in Terminal.") {
+                "codex mcp add bandalf --url \(AgentServer.mcpURL)"
+            },
+            Client(id: "gemini", name: "Google Gemini CLI", hint: "Run this in Terminal.") {
+                "gemini mcp add --transport http bandalf \(AgentServer.mcpURL)"
+            },
+            Client(id: "vscode", name: "VS Code (Copilot)", hint: "Run this in Terminal.") {
+                #"code --add-mcp '{"name":"bandalf","type":"http","url":"\#(AgentServer.mcpURL)"}'"#
+            },
+            Client(id: "cursor", name: "Cursor", hint: "Add to ~/.cursor/mcp.json.") {
+                #"{"mcpServers": {"bandalf": {"url": "\#(AgentServer.mcpURL)"}}}"#
+            },
+            Client(id: "windsurf", name: "Windsurf", hint: "Add to ~/.codeium/windsurf/mcp_config.json.") {
+                #"{"mcpServers": {"bandalf": {"serverUrl": "\#(AgentServer.mcpURL)"}}}"#
+            },
+            Client(id: "lmstudio", name: "LM Studio (local models)", hint: "Add in LM Studio › Program › Edit mcp.json.") {
+                #"{"mcpServers": {"bandalf": {"url": "\#(AgentServer.mcpURL)"}}}"#
+            },
+            Client(id: "opencode", name: "OpenCode", hint: "Add to opencode.json.") {
+                #"{"mcp": {"bandalf": {"type": "remote", "url": "\#(AgentServer.mcpURL)"}}}"#
+            },
+            Client(id: "other", name: "Any other MCP client", hint: "Zed, Cline, Continue, Goose, Jan… anything that takes an HTTP MCP address.") {
                 AgentServer.mcpURL
             },
             Client(id: "bots", name: "Function-calling bots", hint: "OpenAI-style tool list; call POST /tools/<name>.") {

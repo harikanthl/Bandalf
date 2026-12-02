@@ -23,7 +23,12 @@ struct MainWindow: View {
         }
     }
 
-    @State private var section: Section = .overview
+    @State private var section: Section = {
+        #if DEBUG
+        if let s = UserDefaults.standard.string(forKey: "debug.section").flatMap(Section.init(rawValue:)) { return s }
+        #endif
+        return .overview
+    }()
 
     var body: some View {
         NavigationSplitView {
@@ -98,7 +103,7 @@ struct UsageChart: View {
                     }
             }
         }
-        .chartForegroundStyleScale(["Download": Palette.aether, "Upload": Palette.frost])
+        .chartForegroundStyleScale(["Download": ChartInk.down, "Upload": ChartInk.up])
         .chartYAxisLabel("GB")
         .chartLegend(position: .top, alignment: .leading)
     }
@@ -227,7 +232,7 @@ struct DevicesPage: View {
                     DeviceIcon(row: r).frame(width: 28, height: 28)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(r.name).foregroundStyle(Palette.ink).lineLimit(1)
-                        Text(r.ipv4 ?? r.id.mac).font(.caption).foregroundStyle(Palette.inkFaint)
+                        Text(r.profile?.summary ?? r.ipv4 ?? r.id.mac).font(.caption).foregroundStyle(Palette.inkFaint).lineLimit(1)
                     }
                     Spacer()
                     Text(r.isMeasured ? Format.bytes(r.today.total) : "—").font(.caption).monospacedDigit().foregroundStyle(Palette.inkMuted)
@@ -249,7 +254,7 @@ struct DevicesPage: View {
 struct DeviceIcon: View {
     let row: Monitor.Row
     var body: some View {
-        DeviceGlyph.for(name: row.name, isWired: row.isWired, isPrivate: row.id.isPrivateAddress).image(22)
+        DeviceGlyph.for(row).image(22)
             .frame(width: 28, height: 28)
             .background(Circle().fill(Palette.card))
             .overlay(alignment: .bottomTrailing) {
@@ -259,15 +264,48 @@ struct DeviceIcon: View {
     }
 }
 
+/// A device's picture: a Fluent 3D glyph where one exists, an SF Symbol otherwise.
+enum DeviceArt: Equatable {
+    case fluent(Fluent)
+    case symbol(String)
+
+    @ViewBuilder func image(_ size: CGFloat) -> some View {
+        switch self {
+        case .fluent(let f): f.image(size)
+        case .symbol(let name):
+            Image(systemName: name)
+                .font(.system(size: size * 0.62, weight: .medium))
+                .foregroundStyle(Palette.signature)
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
 enum DeviceGlyph {
-    static func `for`(name: String, isWired: Bool, isPrivate: Bool) -> Fluent {
-        let n = name.lowercased()
-        if n.contains("settop") || n.contains("tv") || n.contains("chromecast") || n.contains("firestick") { return .television }
-        if n.contains("playstation") || n.contains("xbox") || n.contains("switch") { return .videoGame }
-        if n.contains("iphone") || n.contains("android") || n.contains("galaxy") || n.contains("pixel") || n.contains("phone") { return .mobilePhone }
-        if n.contains("mac") || n.contains("book") || n.contains("thinkpad") || n.contains("laptop") || n.contains("omarchy") { return .laptop }
-        if isWired { return .desktop }
-        return isPrivate ? .mobilePhone : .desktop
+    /// From the device's profile (maker, Bonjour, UPnP) when Bandalf has one, else from its name alone.
+    static func `for`(_ row: Monitor.Row) -> DeviceArt {
+        let kind = row.profile?.kind ?? DeviceClassifier.classify(hostname: row.name, vendor: nil, model: nil, announcedName: nil,
+                                                                  services: [], isWired: row.isWired,
+                                                                  isPrivateAddress: row.id.isPrivateAddress)
+        return art(kind, isWired: row.isWired)
+    }
+
+    static func art(_ kind: DeviceKind, isWired: Bool) -> DeviceArt {
+        switch kind {
+        case .phone, .tablet: .fluent(.mobilePhone)
+        case .laptop: .fluent(.laptop)
+        case .desktop: .fluent(.desktop)
+        case .tv: .fluent(.television)
+        case .console: .fluent(.videoGame)
+        case .speaker: .symbol("hifispeaker.fill")
+        case .printer: .symbol("printer.fill")
+        case .camera: .symbol("web.camera.fill")
+        case .watch: .symbol("applewatch")
+        case .router: .symbol("wifi.router.fill")
+        case .smartHome: .symbol("lightbulb.max.fill")
+        case .unknown: isWired ? .fluent(.desktop) : .symbol("questionmark.circle.fill")
+        }
     }
 }
 
@@ -282,7 +320,7 @@ struct DeviceDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 14) {
-                    DeviceGlyph.for(name: row.name, isWired: row.isWired, isPrivate: row.id.isPrivateAddress).image(56)
+                    DeviceGlyph.for(row).image(56)
                     VStack(alignment: .leading, spacing: 4) {
                         TextField("Name", text: $name)
                             .textFieldStyle(.plain)
@@ -291,6 +329,18 @@ struct DeviceDetail: View {
                             .onSubmit { monitor.rename(row.id, to: name) }
                         Text([row.ipv4, row.id.mac, row.isWired ? "Wired" : "Wi-Fi", row.isOnline ? "Online" : "Offline"].compactMap { $0 }.joined(separator: " · "))
                             .font(.callout).foregroundStyle(Palette.inkMuted)
+                        if let p = row.profile, let summary = p.summary {
+                            Text(summary + (p.announcedName.map { " · calls itself “\($0)”" } ?? ""))
+                                .font(.callout).foregroundStyle(Palette.inkFaint).lineLimit(1)
+                        }
+                    }
+                    Spacer()
+                    if monitor.trusted.contains(row.id) {
+                        Label("Yours", systemImage: "checkmark.seal").font(.callout).foregroundStyle(Palette.elven)
+                            .contextMenu { Button("Mark as not trusted") { monitor.distrust(row.id) } }
+                    } else {
+                        Button("Trust this device") { monitor.trust(row.id) }.buttonStyle(ChipButtonStyle(prominent: true))
+                            .help("New devices stay flagged until you say they're yours")
                     }
                 }
                 HStack(spacing: 18) {
@@ -334,73 +384,15 @@ struct DeviceDetail: View {
 
 // MARK: - Usage
 
-struct UsagePage: View {
-    enum Range: String, CaseIterable, Identifiable {
-        case day = "24 hours", week = "7 days", cycle = "This cycle"
-        var id: String { rawValue }
-    }
-    @Environment(Monitor.self) private var monitor
-    @State private var range: Range = .cycle
-    @State private var points: [UsagePoint] = []
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack {
-                    Text("Usage").font(.largeTitle.weight(.semibold)).foregroundStyle(Palette.ink)
-                    Spacer()
-                    Picker("Range", selection: $range) { ForEach(Range.allCases) { Text($0.rawValue).tag($0) } }
-                        .pickerStyle(.segmented).frame(width: 320)
-                }
-                Card {
-                    UsageChart(points: points, unit: range == .day ? .hour : .day).frame(height: 280)
-                    let total = points.reduce(ByteCounters.zero) { $0 + $1.bytes }
-                    HStack(spacing: 18) {
-                        Label(Format.bytes(total.download), systemImage: "arrow.down").foregroundStyle(Palette.aether)
-                        Label(Format.bytes(total.upload), systemImage: "arrow.up").foregroundStyle(Palette.frost)
-                        Text("in \(range.rawValue.lowercased())").foregroundStyle(Palette.inkFaint)
-                    }
-                    .font(.callout.weight(.medium)).monospacedDigit()
-                }
-                Card(title: "By device this cycle") {
-                    ForEach(monitor.rows.filter(\.isMeasured)) { r in
-                        HStack {
-                            DeviceIcon(row: r)
-                            Text(r.name).foregroundStyle(Palette.ink)
-                            Spacer()
-                            Text("↓ \(Format.bytes(r.cycle.download))").foregroundStyle(Palette.aether)
-                            Text("↑ \(Format.bytes(r.cycle.upload))").foregroundStyle(Palette.frost).frame(width: 90, alignment: .trailing)
-                        }
-                        .font(.callout).monospacedDigit()
-                    }
-                }
-            }
-            .padding(28)
-        }
-        .task(id: "\(range.rawValue)\(monitor.lastUpdate?.timeIntervalSince1970 ?? 0)") { points = load() }
-    }
-
-    private func load() -> [UsagePoint] {
-        let now = Date.now
-        switch range {
-        case .day:
-            let end = Calendar.current.dateInterval(of: .hour, for: now)!.end
-            return monitor.series(in: DateInterval(start: end.addingTimeInterval(-86_400), end: end), step: 3_600)
-        case .week:
-            let end = Calendar.current.startOfDay(for: now).addingTimeInterval(86_400)
-            return monitor.series(in: DateInterval(start: end.addingTimeInterval(-7 * 86_400), end: end), step: 86_400)
-        case .cycle:
-            return monitor.series(in: monitor.cyclePeriod, step: 86_400)
-        }
-    }
-}
-
 // MARK: - Settings
 
 struct SettingsPage: View {
     @Environment(Monitor.self) private var monitor
     @Environment(SecurityCenter.self) private var security
     @Environment(\.openWindow) private var openWindow
+    @State private var islandOn = IslandController.isEnabled
+    @AppStorage("island.focus") private var islandFocus: IslandFocus = .data
+    @AppStorage("island.expert") private var islandExpert = false
 
     var body: some View {
         @Bindable var security = security
@@ -424,6 +416,45 @@ struct SettingsPage: View {
                     .toggleStyle(.switch)
                     Text("Tools in use: nuclei + nuclei-templates (MIT), osquery (Apache-2.0), CISA KEV (public domain), Bandalf's port probe and UPnP audit.")
                         .font(.caption).foregroundStyle(Palette.inkFaint)
+                }
+                Card(title: "Notch & devices") {
+                    Toggle(isOn: Binding(get: { islandOn }, set: { islandOn = $0; IslandController.shared?.setEnabled($0) })) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Show Bandalf around the notch").foregroundStyle(Palette.ink)
+                            Text("Live speed and your plan beside the camera notch; hover for more. Macs without a notch get a small pill at the top.")
+                                .font(.caption).foregroundStyle(Palette.inkMuted)
+                        }
+                    }
+                    .toggleStyle(.switch)
+                    Picker("The notch leads with", selection: $islandFocus) {
+                        ForEach(IslandFocus.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 360)
+                    Toggle(isOn: $islandExpert) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Expert details").foregroundStyle(Palette.ink)
+                            Text("Show CVE and rule IDs and targets in the security card.").font(.caption).foregroundStyle(Palette.inkMuted)
+                        }
+                    }
+                    .toggleStyle(.switch)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Identify devices").foregroundStyle(Palette.ink)
+                            Group {
+                                if let last = monitor.lastDiscovery {
+                                    Text("Last looked \(last, style: .relative) ago. Uses each device's maker (IEEE registry) and what it announces (Bonjour, UPnP).")
+                                } else {
+                                    Text("Uses each device's maker (IEEE registry) and what it announces (Bonjour, UPnP).")
+                                }
+                            }
+                            .font(.caption).foregroundStyle(Palette.inkMuted)
+                        }
+                        Spacer()
+                        Button(monitor.isDiscovering ? "Looking…" : "Look now") { Task { await monitor.discover() } }
+                            .buttonStyle(ChipButtonStyle())
+                            .disabled(monitor.isDiscovering)
+                    }
                 }
                 AssistantsCard()
                 Card(title: "Credits") {

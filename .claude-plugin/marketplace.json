@@ -1,0 +1,14 @@
+{
+  "name": "bandalf",
+  "owner": {
+    "name": "Bandalf contributors"
+  },
+  "description": "Bandalf: a home-network watcher for your Mac, for Claude Code.",
+  "plugins": [
+    {
+      "name": "bandalf",
+      "source": "./plugins/bandalf",
+      "description": "Ask Claude Code about your home network: data use per device, plan forecast and security findings, from the Bandalf Mac app."
+    }
+  ]
+}

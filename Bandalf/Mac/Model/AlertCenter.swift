@@ -12,10 +12,14 @@ final class AlertCenter {
         let title: String
         let body: String
         let at: Date
+        /// The device it's about, for a new-device alert (the notch offers Trust / Not mine).
+        var device: DeviceID? = nil
     }
 
-    /// Most recent first; the panel and (soon) the notch read this.
+    /// Most recent first; the panel and the notch read this.
     private(set) var recent: [Shown] = []
+    /// Called for each alert as it's raised (the notch island pops out).
+    @ObservationIgnored var onPost: ((Shown) -> Void)?
 
     private var rules: AlertRules
     private static let rulesKey = "alertRules.v1"
@@ -34,8 +38,13 @@ final class AlertCenter {
         let raised = rules.evaluate(newDevices: newDevices, deltas: deltas, names: names, cycleStart: cycleStart,
                                     cycleUsed: cycleUsed, cap: cap, now: .now)
         if let data = try? JSONEncoder().encode(rules) { UserDefaults.standard.set(data, forKey: Self.rulesKey) }
-        for alert in raised { post(Self.text(for: alert)) }
+        for alert in raised {
+            if case .newDevice(let id, _) = alert { post(Self.text(for: alert), device: id) } else { post(Self.text(for: alert)) }
+        }
     }
+
+    /// A one-off alert from a watcher (ARP spoofing and the like).
+    func raise(title: String, body: String) { post((title, body)) }
 
     /// Security findings that are new since the last scan.
     func newFindings(count: Int, worst: String) {
@@ -43,9 +52,11 @@ final class AlertCenter {
         post(("New security issue\(count == 1 ? "" : "s") found", count == 1 ? worst : "\(worst), and \(count - 1) more."))
     }
 
-    private func post(_ text: (title: String, body: String)) {
-        recent.insert(Shown(title: text.title, body: text.body, at: .now), at: 0)
+    private func post(_ text: (title: String, body: String), device: DeviceID? = nil) {
+        let shown = Shown(title: text.title, body: text.body, at: .now, device: device)
+        recent.insert(shown, at: 0)
         recent = Array(recent.prefix(20))
+        onPost?(shown)
         Task {
             let center = UNUserNotificationCenter.current()
             _ = try? await center.requestAuthorization(options: [.alert, .sound])

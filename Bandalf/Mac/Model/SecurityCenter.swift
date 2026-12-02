@@ -22,6 +22,9 @@ final class SecurityCenter {
         var hosts: [String]
         var labels: [String: String]
         var ipv6: [(name: String, ipv6: [String])]
+        /// The router's address and admin user (the password itself is read from the Keychain only for the check).
+        var routerHost: String = ""
+        var routerUser: String = ""
     }
 
     /// nil = not asked yet. Testing factory passwords means logging in to the user's devices, so it's opt-in.
@@ -48,6 +51,12 @@ final class SecurityCenter {
     }
 
     var openCount: Int { findings.filter { $0.finding.priority >= .low }.count }
+
+    /// The at-a-glance summary (the notch, the panel, assistants). Unknown devices come from the monitor.
+    func posture(untrustedDevices: Int) -> SecurityPosture {
+        SecurityPosture(findings: findings.map(\.finding), untrustedDevices: untrustedDevices, lastScan: lastScanAt,
+                        scannerProblems: problems.count)
+    }
     var worst: Severity? { findings.map(\.finding.priority).max() }
 
     /// Daily automatic scan once the router is connected (targets come from the monitor).
@@ -86,6 +95,27 @@ final class SecurityCenter {
         state = .running(step: "Checking what's exposed to the internet (UPnP, IPv6)…")
         fresh.formUnion(await record(tool: "upnp", source: .upnp) { await UPnPAudit.run(labels: ctx.labels) })
         fresh.formUnion(await record(tool: "ipv6", source: .router) { UPnPAudit.ipv6Findings(devices: ctx.ipv6) })
+
+        state = .running(step: "Checking the router's password, Wi-Fi and DNS…")
+        if !ctx.routerHost.isEmpty, let password = Keychain.routerPassword(host: ctx.routerHost, username: ctx.routerUser) {
+            fresh.formUnion(await record(tool: "router-password", source: .router) {
+                // Only the first 5 characters of the password's SHA-1 leave the Mac (k-anonymity).
+                let pwned = try? await PasswordAudit.pwnedCount(password)
+                return PasswordAudit.findings(password: password, username: ctx.routerUser, routerHost: ctx.routerHost, pwned: pwned)
+            })
+        }
+        fresh.formUnion(await record(tool: "wifi", source: .router) { NetworkIntegrity.wifiFindings(NetworkIntegrity.wifi()) })
+        fresh.formUnion(await record(tool: "dns", source: .router) { NetworkIntegrity.dnsFindings(await NetworkIntegrity.checkDNS()) })
+        if !ctx.routerHost.isEmpty {
+            fresh.formUnion(await record(tool: "arp", source: .router) {
+                let table = NetworkIntegrity.readARP()
+                let key = "integrity.gatewayMAC"
+                let known = UserDefaults.standard.string(forKey: key)
+                let findings = NetworkIntegrity.arpFindings(table: table, gateway: ctx.routerHost, knownGatewayMAC: known)
+                if known == nil, let mac = table[ctx.routerHost] { UserDefaults.standard.set(mac, forKey: key) }
+                return findings
+            })
+        }
 
         state = .running(step: "Testing devices for known vulnerabilities (nuclei)…")
         let targets = PortProbe.nucleiTargets(for: ports.filter { !$0.open.isEmpty })
