@@ -25,6 +25,18 @@ public struct RouterRecipe: Codable, Sendable, Hashable, Identifiable {
         public init(method: String = "GET", path: String, contentType: String? = nil, body: String? = nil, headers: [String: String]? = nil) {
             self.method = method; self.path = path; self.contentType = contentType; self.body = body; self.headers = headers
         }
+
+        private enum CodingKeys: String, CodingKey { case method, path, contentType, body, headers }
+
+        /// `method` may be left out (GET), as the format documents; a synthesised decoder would demand it.
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            method = try c.decodeIfPresent(String.self, forKey: .method) ?? "GET"
+            path = try c.decode(String.self, forKey: .path)
+            contentType = try c.decodeIfPresent(String.self, forKey: .contentType)
+            body = try c.decodeIfPresent(String.self, forKey: .body)
+            headers = try c.decodeIfPresent([String: String].self, forKey: .headers)
+        }
     }
 
     public struct Login: Codable, Sendable, Hashable {
@@ -42,7 +54,8 @@ public struct RouterRecipe: Codable, Sendable, Hashable, Identifiable {
         public var request: Request
         /// Dotted path to the list (an array, or an object keyed by MAC). "" = the response itself.
         public var list: String
-        /// Field paths inside each item. `mac` may be "$key" for objects keyed by MAC.
+        /// Field paths inside each item. `mac` may be "$key" for objects keyed by MAC. `wired` may hold a yes/no or
+        /// the router's name for the link ("lan", "wifi5g", "802.11ac"…).
         public var mac: String
         public var ip: String?
         public var name: String?
@@ -356,15 +369,34 @@ public actor RecipeAdapter: RouterAdapter {
                 let counters = spec.routerPerspective == true ? ByteCounters(download: u, upload: d) : ByteCounters(download: d, upload: u)
                 reading = CounterReading(counters: counters, sessionSeconds: spec.uptime.flatMap { J.uint(JSONPath.get(item, $0)) }.map { Int($0) }, at: now)
             }
-            let wired = spec.wired.flatMap { J.bool(JSONPath.get(item, $0)) }
+            let medium = spec.wired.map { Self.medium(JSONPath.get(item, $0)) } ?? .unknown
             // A recipe maps fields by name, so a wrong mapping could point "name" at a secret: names are capped and
             // IPs must be IPv4 addresses (anything else is dropped).
             let ip = spec.ip.flatMap { J.string(JSONPath.get(item, $0)) }.flatMap { IPv4Address($0) != nil ? $0 : nil }
             byID[id] = ClientSnapshot(id: id, hostname: realName(spec.name.flatMap { J.string(JSONPath.get(item, $0)) }.map { String($0.prefix(64)) }),
                                       ipv4: ip,
-                                      medium: wired.map { $0 ? .wired : .wifi(band: nil) } ?? .unknown, reading: reading)
+                                      medium: medium, reading: reading)
         }
         return byID.values.sorted { $0.id < $1.id }
+    }
+
+    /// The `wired` field: a yes/no (true, 1, "yes" = wired), or how the router names the link ("lan", "eth0",
+    /// "wifi5g", "2.4G", "802.11ac"…). A name it can't place is unknown rather than a guess.
+    static func medium(_ v: Any?) -> LinkMedium {
+        if v is Bool || v is NSNumber { return J.bool(v).map { $0 ? .wired : .wifi(band: nil) } ?? .unknown }
+        guard let s = (v as? String)?.lowercased().trimmingCharacters(in: .whitespaces), !s.isEmpty else { return .unknown }
+        if ["1", "true", "yes"].contains(s) { return .wired }
+        if ["0", "false", "no"].contains(s) { return .wifi(band: nil) }
+        let compact = s.filter { $0.isLetter || $0.isNumber || $0 == "." }
+        let wiredWords = ["lan", "eth", "ethernet", "wired", "cable", "8023", "gbe", "copper"]
+        let wifiWords = ["wifi", "wlan", "wireless", "wl", "radio", "80211", "ssid"]
+        let band: String? = compact.contains("6g") ? "6 GHz" : compact.contains("5g") ? "5 GHz"
+            : (compact.contains("2.4") || compact.contains("24g") || compact.contains("2g")) ? "2.4 GHz" : nil
+        if wifiWords.contains(where: { compact.hasPrefix($0) || compact == $0 }) || s.contains("802.11") || band != nil {
+            return .wifi(band: band)
+        }
+        if wiredWords.contains(where: { compact.hasPrefix($0) }) || s.contains("802.3") { return .wired }
+        return .unknown
     }
 
     /// Pure: the household total out of a total response. WAN counters are the router's view by default: what it

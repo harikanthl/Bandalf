@@ -18,3 +18,7 @@ Package.resolved.orig
 *.mobileprovision
 *.provisionprofile
 notarize-env.sh
+
+# Local API keys for development runs, never committed
+key.md
+*.key.md

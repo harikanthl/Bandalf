@@ -8,24 +8,24 @@ import Foundation
 import Network
 import Synchronization
 
-struct FakeRequest: Sendable {
-    let method: String
-    let path: String
-    let query: String
+public struct FakeRequest: Sendable {
+    public let method: String
+    public let path: String
+    public let query: String
     /// Lowercased header names.
-    let headers: [String: String]
-    let body: Data
+    public let headers: [String: String]
+    public let body: Data
 
-    var bodyText: String { String(decoding: body, as: UTF8.self) }
-    var json: Any? { try? JSONSerialization.jsonObject(with: body) }
-    func header(_ name: String) -> String? { headers[name.lowercased()] }
+    public var bodyText: String { String(decoding: body, as: UTF8.self) }
+    public var json: Any? { try? JSONSerialization.jsonObject(with: body) }
+    public func header(_ name: String) -> String? { headers[name.lowercased()] }
     /// Cookie value by name, from the Cookie header.
-    func cookie(_ name: String) -> String? {
+    public func cookie(_ name: String) -> String? {
         header("cookie")?.split(separator: ";").lazy.map { $0.trimmingCharacters(in: .whitespaces) }
             .first { $0.hasPrefix(name + "=") }.map { String($0.dropFirst(name.count + 1)) }
     }
     /// Form fields (application/x-www-form-urlencoded).
-    var form: [String: String] {
+    public var form: [String: String] {
         var out: [String: String] = [:]
         for pair in bodyText.split(separator: "&") {
             let kv = pair.split(separator: "=", maxSplits: 1).map { String($0).replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? String($0) }
@@ -35,40 +35,40 @@ struct FakeRequest: Sendable {
     }
 }
 
-struct FakeResponse: Sendable {
-    var status: Int = 200
-    var headers: [String: String] = [:]
-    var body: Data = Data()
+public struct FakeResponse: Sendable {
+    public var status: Int = 200
+    public var headers: [String: String] = [:]
+    public var body: Data = Data()
 
-    static func json(_ object: Any, status: Int = 200, headers: [String: String] = [:]) -> FakeResponse {
+    public static func json(_ object: Any, status: Int = 200, headers: [String: String] = [:]) -> FakeResponse {
         var h = headers
         h["Content-Type"] = "application/json"
         return FakeResponse(status: status, headers: h, body: (try? JSONSerialization.data(withJSONObject: object)) ?? Data())
     }
-    static func text(_ s: String, status: Int = 200, type: String = "text/plain", headers: [String: String] = [:]) -> FakeResponse {
+    public static func text(_ s: String, status: Int = 200, type: String = "text/plain", headers: [String: String] = [:]) -> FakeResponse {
         var h = headers
         h["Content-Type"] = type
         return FakeResponse(status: status, headers: h, body: Data(s.utf8))
     }
-    static let notFound = FakeResponse.text("not found", status: 404)
+    public static let notFound = FakeResponse.text("not found", status: 404)
 }
 
-final class FakeHTTPServer: Sendable {
-    typealias Handler = @Sendable (FakeRequest) -> FakeResponse
+public final class FakeHTTPServer: Sendable {
+    public typealias Handler = @Sendable (FakeRequest) -> FakeResponse
 
     private let listener: NWListener
     private let handler: Handler
     private let log = FakeState<[FakeRequest]>([])
     private let queue = DispatchQueue(label: "fake-http")
-    let port: UInt16
+    public let port: UInt16
 
     /// Every request received so far, in order.
-    var requests: [FakeRequest] { log.value }
+    public var requests: [FakeRequest] { log.value }
     /// "127.0.0.1:<port>", the form adapters take as a host.
-    var hostPort: String { "127.0.0.1:\(port)" }
-    var baseURL: String { "http://\(hostPort)" }
+    public var hostPort: String { "127.0.0.1:\(port)" }
+    public var baseURL: String { "http://\(hostPort)" }
 
-    init(_ handler: @escaping Handler) async throws {
+    public init(_ handler: @escaping Handler) async throws {
         let params = NWParameters.tcp
         params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         params.allowLocalEndpointReuse = true
@@ -96,7 +96,7 @@ final class FakeHTTPServer: Sendable {
         }
     }
 
-    func stop() { listener.cancel() }
+    public func stop() { listener.cancel() }
 
     private static func read(_ conn: NWConnection, buffer: Data, handler: @escaping Handler, log: FakeState<[FakeRequest]>) {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, done, error in
@@ -147,9 +147,9 @@ final class FakeHTTPServer: Sendable {
 }
 
 /// Mutable fake-router state shared between the handler (network queue) and the test.
-final class FakeState<T: Sendable>: Sendable {
+public final class FakeState<T: Sendable>: Sendable {
     private let m: Mutex<T>
-    init(_ value: T) { m = Mutex(value) }
-    func with<R>(_ body: (inout T) -> R) -> R { m.withLock { body(&$0) } }
-    var value: T { m.withLock { $0 } }
+    public init(_ value: T) { m = Mutex(value) }
+    public func with<R>(_ body: (inout T) -> R) -> R { m.withLock { body(&$0) } }
+    public var value: T { m.withLock { $0 } }
 }

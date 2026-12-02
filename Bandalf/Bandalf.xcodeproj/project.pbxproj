@@ -21,6 +21,7 @@
 		ADBFDF0A20BB73BF0909A94B /* IslandView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D26EC9FD7CCD4BEF7EA1497 /* IslandView.swift */; };
 		504506750166BC9FCEFB3649 /* IslandController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B25398C6E4BFB9517B5F3B57 /* IslandController.swift */; };
 		015AB9CBD3529A7E7CE7CF86 /* OperatorLLM in Frameworks */ = {isa = PBXBuildFile; productRef = 211B21101CCEBD36B90D6306 /* OperatorLLM */; };
+		A1B2C3D4E5F6071829304A5B /* RouterLearning in Frameworks */ = {isa = PBXBuildFile; productRef = B1C2D3E4F5061728394A5B6C /* RouterLearning */; };
 		5CEB3FD0FBB4EBE3CFE410F1 /* ChatPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66744998AE60E829075B3B63 /* ChatPage.swift */; };
 		A403E0E2690B144112521355 /* ChatModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 398CD42D62931482755800FA /* ChatModel.swift */; };
 		0CA8F9F9F07A2E1C29BD0983 /* BandalfStore in Frameworks */ = {isa = PBXBuildFile; productRef = CDFB52F8249D904E351F4871 /* BandalfStore */; };
@@ -108,6 +109,7 @@
 				A74DD1FA41205AEB76200EA5 /* SecurityKit in Frameworks */,
 				8688E584DFB6460DA65CC74C /* Discovery in Frameworks */,
 				015AB9CBD3529A7E7CE7CF86 /* OperatorLLM in Frameworks */,
+				A1B2C3D4E5F6071829304A5B /* RouterLearning in Frameworks */,
 				0CA8F9F9F07A2E1C29BD0983 /* BandalfStore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -265,6 +267,7 @@
 				CDFB52F8249D904E351F4871 /* BandalfStore */,
 				5CF703E002805D89C518AB17 /* Discovery */,
 				211B21101CCEBD36B90D6306 /* OperatorLLM */,
+				B1C2D3E4F5061728394A5B6C /* RouterLearning */,
 			);
 			productName = BandalfMac;
 			productReference = 4D4E3D5E096E38C2BC641C5D /* BandalfMac.app */;
@@ -700,6 +703,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 215F49ABF5E45D56B857F535 /* XCLocalSwiftPackageReference "Packages/BandalfKit" */;
 			productName = OperatorLLM;
+		};
+		B1C2D3E4F5061728394A5B6C /* RouterLearning */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 215F49ABF5E45D56B857F535 /* XCLocalSwiftPackageReference "Packages/BandalfKit" */;
+			productName = RouterLearning;
 		};
 		5CF703E002805D89C518AB17 /* Discovery */ = {
 			isa = XCSwiftPackageProductDependency;

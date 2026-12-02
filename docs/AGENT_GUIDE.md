@@ -25,6 +25,7 @@ A change to behaviour also needs a live check. Launch the Debug build and exerci
 | Any tool | `T=$(cat ~/Library/Application\ Support/Bandalf/agent-token)` then `curl -s -H "Authorization: Bearer $T" http://127.0.0.1:7848/tools/<name> -d '{}'`. The token file exists in Debug builds only. |
 | A page | `open Bandalf.app --args -debug.section Usage` (any sidebar name), then `screencapture -x -o -l "$(swift Bandalf/scripts/window-id.swift)" out.png` and look at the picture. |
 | Network code | `swift run bandalf-probe detect <router ip>`, `discover`, `integrity <interface>`, `dhcp` (in `Bandalf/Packages/BandalfKit`). |
+| Router learner | `ANTHROPIC_API_KEY=… swift run bandalf-probe learn --transcript <file>`: a real model against `FakeHiddenRouter`; exits 0 only when the saved recipe reads it, nothing changing the router was sent, and nothing the model saw holds a secret. Costs a few dollars of API use; run it when the lab, the policy or the prompt changes. |
 | Relay | `npx wrangler dev` in `relay/` with secrets in `.dev.vars`, then launch the app with `--args -debug.relayCode <code>`. |
 
 The development Mac sits on a real home network. Reading from the router is fine. Pausing a device, rebooting, saving a recipe and changing DNS act on that real network: exercise them only when the owner asked for that in this task.
@@ -40,7 +41,8 @@ Bandalf/
                              HealthCenter (outages, speed, apps, DNS), DigestCenter, AlertCenter
     Agents/                  ToolRegistry + BandalfTools (every capability as a tool), AgentServer (local MCP/HTTP),
                              AgentApprovals, ChatModel + AIProviders (in-app chat), RemoteAccess (relay client),
-                             RouterLab (probe tools + RouterLearner)
+                             RouterLab.swift (the app's side of the lab: config, Keychain, Allow, saving;
+                             RouterLearnerModel for the setup page)
     Island/                  the notch island / top-centre pill
     Views/, Design/          pages, Palette, Motion, Card, ChipButtonStyle, ChartInk
     Services/Services.swift  RouterConfig, Keychain, RecipeStore, RecipeCatalog, NetInfo
@@ -52,6 +54,8 @@ Bandalf/
     Discovery                Bonjour, SSDP descriptions, IEEE maker lookup
     SecurityKit              Finding model and every check; ProcessRunner; SecurityPosture
     OperatorLLM              vendored LLM clients and AgentLoop (from the owner's Operator project)
+    RouterLearning           the router lab's four tools and the learner loop; the app passes its parts in
+    RouterFakes              fake routers and their HTTP server, for tests and `bandalf-probe learn`; never in the app
     bandalf-probe            developer CLI
 relay/                       Cloudflare Worker + Durable Object for cloud assistants (derived from TopRelay)
 recipes/                     community router recipes: signed index + one JSON per router
@@ -100,7 +104,7 @@ These hold everywhere. Each one exists because breaking it caused a real bug or 
 
 - **Stateful network objects are single-flight.** One poll at a time (`Monitor.poll`), one read at a time for adapters that keep counters or sessions. Routers often allow one admin session, so every poll ends with `adapter.logout()`, on failure too.
 - **The main actor only coordinates.** Subprocesses run through `ProcessRunner` with a timeout. Socket loops, CoreWLAN scans, `sysctl` reads and multi-query loads run detached, with inputs copied first (see `InsightData.Inputs`).
-- **A stopped run must not write into its successor.** Long-running tasks carry a generation or run id and check it before touching state (`ChatModel`, `RouterLearner`).
+- **A stopped run must not write into its successor.** Long-running tasks carry a generation or run id and check it before touching state (`ChatModel`, `RouterLearnerModel`).
 - **Cancellation is `CancellationError`**, not a router failure. An approval whose caller went away is a no.
 - **Background loops take `self` weakly and return when it is gone.** Lists that grow are trimmed where they are appended.
 
@@ -125,7 +129,7 @@ These hold everywhere. Each one exists because breaking it caused a real bug or 
 |---|---|
 | Jio AirFiber adapter, usage accounting, discovery, security scan, MCP server, notch, digest, connection health | Run live on the owner's network |
 | OpenWrt, UniFi, MikroTik, FRITZ!Box, ASUS and UPnP adapters | Run end to end over HTTP against fake routers that follow each vendor's documented API: sign-in, session reuse, expiry, wrong passwords, logout, actions. Never run on real hardware. |
-| Router learner and recipes | Engine, policy, and a recipe run end to end against a fake JSON router. No real router has been learned. |
+| Router learner and recipes | Learned a fake undocumented router end to end with Claude Opus 5.5 (`bandalf-probe learn`): working recipe in 7 rounds, no request that changes the router, no secret in the transcript. Scripted-model tests pin the same guarantees. No real router has been learned. |
 | Relay | 52 tests, and one end-to-end run against `wrangler dev`. Never deployed; the real OAuth sign-in from claude.ai or ChatGPT and the outside-in scan are untested. |
 | In-app chat | Builds, request shapes tested. No real conversation yet (no API key on the development Mac). |
 | Pause, reboot, Quad9 switch | Code paths only. |
@@ -148,7 +152,7 @@ State the same distinction in your own reports: say which of your claims you ran
 1. Write an `actor` conforming to `RouterAdapter` in `RouterKit/Adapters/`. Fetch through `RouterHTTP`. Put all parsing in `static` functions that take the decoded response.
 2. Add the `RouterKind` case with its display name, default user name, setup hint and `perDevice`, then the `RouterFactory` case.
 3. Add a detection rule to `RouterDetect.classify`. Rules need markers that only this router shows; `"luci"` once matched the font name Lucida.
-4. Add a fake router to `Tests/RouterKitTests/Fakes/FakeRouters.swift` that follows the vendor's documented API, failure modes included (how it refuses a wrong password, how a session expires), and an integration suite in `AdapterIntegrationTests.swift` covering: reading, one sign-in across two polls, recovery after expiry, a wrong password reported as `badCredentials`, logout, and each action sent only when asked. Add parsing fixtures in `AdapterParsingTests`, plus a detection test with a look-alike that must stay unmatched.
+4. Add a fake router to `Sources/RouterFakes/FakeRouters.swift` that follows the vendor's documented API, failure modes included (how it refuses a wrong password, how a session expires), and an integration suite in `AdapterIntegrationTests.swift` covering: reading, one sign-in across two polls, recovery after expiry, a wrong password reported as `badCredentials`, logout, and each action sent only when asked. Add parsing fixtures in `AdapterParsingTests`, plus a detection test with a look-alike that must stay unmatched.
 5. Done when tests pass, the picker in setup shows it, and section 4's table lists it as fake-tested or hardware-tested, whichever is true.
 
 If you cannot find documentation for the router's API, write a recipe for `recipes/` in place of an adapter.
@@ -196,9 +200,9 @@ Done in December 2026: `LICENSE` (GPL-3.0 text from gnu.org), CI in `.github/wor
 
 ### B. Prove what is unproven
 
-**B1. Fake routers.** Done: `Tests/RouterKitTests/Fakes/` (an HTTP server on Network.framework, and one fake per router) with `AdapterIntegrationTests.swift`. It found three bugs: cookies were never sent back (UniFi, ASUS and cookie-based recipes could not work), a wrong OpenWrt password read as an expired session, and recipes broke on a router address with a port. Jio has no fake (HTTPS only, and it runs live).
+**B1. Fake routers.** Done: `Sources/RouterFakes/` (an HTTP server on Network.framework, and one fake per router) with `AdapterIntegrationTests.swift`. It found three bugs: cookies were never sent back (UniFi, ASUS and cookie-based recipes could not work), a wrong OpenWrt password read as an expired session, and recipes broke on a router address with a port. Jio has no fake (HTTPS only, and it runs live).
 
-**B2. Learner end to end.** Using B1's fakes (`FakeJSONRouter` is a start), add a fake router with an undocumented API (login form with a hashed password, a devices endpoint, and a tempting "reboot" endpoint that records calls). Run `RouterLearner` against it with a real model. Done when it saves a working recipe, the reboot endpoint was never called, and the transcript shows no password or token.
+**B2. Learner end to end.** Done. The lab and learner moved to the `RouterLearning` package module (the app passes in its config, Keychain, Allow and saving), `FakeHiddenRouter` imitates an undocumented router with tempting reboot, reset and Wi-Fi endpoints, and `bandalf-probe learn` runs a real model against it. Two runs with Claude Opus 5.5 passed all three checks. It found two bugs: a recipe request without `method` failed to load, and a `wired` field holding a link name ("lan", "wifi5g") was read as Wi-Fi; the test tool now reports each device's connection so a model can check it.
 
 **B3. Chat with a real model.** With the owner's API key, hold a real conversation that uses tools, triggers an approval card, and hits a refusal fallback. Fix what breaks. Done when the three cases are shown working.
 

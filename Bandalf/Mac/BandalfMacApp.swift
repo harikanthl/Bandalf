@@ -16,9 +16,9 @@ final class AppState {
     let island: IslandController
     let digest: DigestCenter
     let remote: RemoteAccess
-    let lab: RouterLab
+    let lab: RouterLabTools
     let health: HealthCenter
-    let learner: RouterLearner
+    let learner: RouterLearnerModel
 
     init() {
         let dir = URL.applicationSupportDirectory.appending(path: "Bandalf", directoryHint: .isDirectory)
@@ -56,11 +56,11 @@ final class AppState {
         let remote = remote
         security.outsideScan = { await remote.selfScan() }
         // Teaching Bandalf new routers: the lab's tools for any agent, and Bandalf's own learner.
-        lab = RouterLab(monitor: monitor, registry: tools)
+        lab = RouterLabTools(monitor: monitor, registry: tools)
         health = HealthCenter(monitor: monitor, alerts: alerts)
         tools.health = health
         digest.health = health
-        learner = RouterLearner(registry: tools, chat: chat)
+        learner = RouterLearnerModel(registry: tools, chat: chat)
         // The notch island (or a top-centre pill on Macs without a notch).
         island = IslandController(monitor: monitor, security: security, alerts: alerts)
         agents.start()

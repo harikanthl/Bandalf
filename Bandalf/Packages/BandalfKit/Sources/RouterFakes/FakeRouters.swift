@@ -7,27 +7,28 @@
 import CryptoKit
 import Foundation
 
-enum Fake {
-    static let user = "admin", password = "pw"
-    static let macA = "00:00:5E:00:53:01", macB = "00:00:5E:00:53:02"
+public enum Fake {
+    public static let user = "admin", password = "pw"
+    public static let macA = "00:00:5E:00:53:01", macB = "00:00:5E:00:53:02"
 
-    static func md5(_ s: String) -> String { Insecure.MD5.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined() }
-    static func token() -> String { UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() }
+    public static func md5(_ s: String) -> String { Insecure.MD5.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined() }
+    public static func token() -> String { UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() }
 }
 
 // MARK: - OpenWrt (rpcd ubus over /ubus)
 
-final class FakeOpenWrt: Sendable {
-    struct State: Sendable {
-        var sessions: Set<String> = []
-        var logins = 0
-        var destroyed = 0
-        var rebooted = 0
-        var nlbwInstalled = true
+public final class FakeOpenWrt: Sendable {
+    public init() {}
+    public struct State: Sendable {
+        public var sessions: Set<String> = []
+        public var logins = 0
+        public var destroyed = 0
+        public var rebooted = 0
+        public var nlbwInstalled = true
     }
-    let state = FakeState(State())
+    public let state = FakeState(State())
 
-    func handle(_ r: FakeRequest) -> FakeResponse {
+    public func handle(_ r: FakeRequest) -> FakeResponse {
         guard r.method == "POST", r.path == "/ubus", let body = r.json as? [String: Any],
               let params = body["params"] as? [Any], params.count >= 3,
               let sid = params[0] as? String, let object = params[1] as? String, let method = params[2] as? String else { return .notFound }
@@ -66,23 +67,24 @@ final class FakeOpenWrt: Sendable {
         }
     }
 
-    func expireSessions() { state.with { $0.sessions.removeAll() } }
+    public func expireSessions() { state.with { $0.sessions.removeAll() } }
 }
 
 // MARK: - UniFi OS (Network application)
 
-final class FakeUniFi: Sendable {
-    struct State: Sendable {
-        var tokens: Set<String> = []
-        var csrf: [String: String] = [:]  // token → current CSRF
-        var logins = 0
-        var loggedOut = 0
-        var rotateCSRF = false
-        var commands: [String] = []
+public final class FakeUniFi: Sendable {
+    public init() {}
+    public struct State: Sendable {
+        public var tokens: Set<String> = []
+        public var csrf: [String: String] = [:]  // token → current CSRF
+        public var logins = 0
+        public var loggedOut = 0
+        public var rotateCSRF = false
+        public var commands: [String] = []
     }
-    let state = FakeState(State())
+    public let state = FakeState(State())
 
-    func handle(_ r: FakeRequest) -> FakeResponse {
+    public func handle(_ r: FakeRequest) -> FakeResponse {
         if r.method == "POST", r.path == "/api/auth/login" {
             state.with { $0.logins += 1 }
             let j = r.json as? [String: Any]
@@ -121,20 +123,21 @@ final class FakeUniFi: Sendable {
         }
     }
 
-    func expireSessions() { state.with { $0.tokens.removeAll() } }
+    public func expireSessions() { state.with { $0.tokens.removeAll() } }
 }
 
 // MARK: - MikroTik RouterOS 7 REST
 
-final class FakeMikroTik: Sendable {
-    struct State: Sendable {
-        var kidControl = true
-        var rebooted = 0
-        var unauthorized = 0
+public final class FakeMikroTik: Sendable {
+    public init() {}
+    public struct State: Sendable {
+        public var kidControl = true
+        public var rebooted = 0
+        public var unauthorized = 0
     }
-    let state = FakeState(State())
+    public let state = FakeState(State())
 
-    func handle(_ r: FakeRequest) -> FakeResponse {
+    public func handle(_ r: FakeRequest) -> FakeResponse {
         let expected = "Basic " + Data("\(Fake.user):\(Fake.password)".utf8).base64EncodedString()
         guard r.header("authorization") == expected else {
             state.with { $0.unauthorized += 1 }
@@ -158,16 +161,17 @@ final class FakeMikroTik: Sendable {
 
 // MARK: - FRITZ!Box TR-064 (SOAP, HTTP Digest)
 
-final class FakeFritz: Sendable {
-    struct State: Sendable {
-        var nonce = Fake.token()
-        var calls: [String] = []
-        var digestFailures = 0
+public final class FakeFritz: Sendable {
+    public init() {}
+    public struct State: Sendable {
+        public var nonce = Fake.token()
+        public var calls: [String] = []
+        public var digestFailures = 0
     }
-    let state = FakeState(State())
-    static let realm = "F!Box SOAP-Auth"
+    public let state = FakeState(State())
+    public static let realm = "F!Box SOAP-Auth"
 
-    func handle(_ r: FakeRequest) -> FakeResponse {
+    public func handle(_ r: FakeRequest) -> FakeResponse {
         if r.path == "/devicehostlist.lua" {
             return .text("""
             <?xml version="1.0"?><List>
@@ -215,18 +219,19 @@ final class FakeFritz: Sendable {
 
 // MARK: - ASUS (Asuswrt app endpoints)
 
-final class FakeAsus: Sendable {
-    struct State: Sendable {
-        var tokens: Set<String> = []
-        var logins = 0
-        var loggedOut = 0
-        var rebooted = 0
-        var wrongAgent = 0
+public final class FakeAsus: Sendable {
+    public init() {}
+    public struct State: Sendable {
+        public var tokens: Set<String> = []
+        public var logins = 0
+        public var loggedOut = 0
+        public var rebooted = 0
+        public var wrongAgent = 0
     }
-    let state = FakeState(State())
-    static let agent = "asusrouter-Android-DUTUtil-1.0.0.245"
+    public let state = FakeState(State())
+    public static let agent = "asusrouter-Android-DUTUtil-1.0.0.245"
 
-    func handle(_ r: FakeRequest) -> FakeResponse {
+    public func handle(_ r: FakeRequest) -> FakeResponse {
         // The firmware only serves these endpoints to its own app's User-Agent.
         guard r.header("user-agent") == Self.agent else {
             state.with { $0.wrongAgent += 1 }
@@ -262,20 +267,21 @@ final class FakeAsus: Sendable {
         }
     }
 
-    func expireSessions() { state.with { $0.tokens.removeAll() } }
+    public func expireSessions() { state.with { $0.tokens.removeAll() } }
 }
 
 // MARK: - UPnP Internet Gateway Device (miniupnpd-style)
 
-final class FakeIGD: Sendable {
-    struct State: Sendable {
-        var rx: UInt64 = 1_000
-        var tx: UInt64 = 100
-        var uptime: UInt64 = 5_000
+public final class FakeIGD: Sendable {
+    public init() {}
+    public struct State: Sendable {
+        public var rx: UInt64 = 1_000
+        public var tx: UInt64 = 100
+        public var uptime: UInt64 = 5_000
     }
-    let state = FakeState(State())
+    public let state = FakeState(State())
 
-    func handle(_ r: FakeRequest) -> FakeResponse {
+    public func handle(_ r: FakeRequest) -> FakeResponse {
         switch r.path {
         case "/rootDesc.xml":
             return .text("""
@@ -307,15 +313,16 @@ final class FakeIGD: Sendable {
 
 // MARK: - A JSON router with no adapter (for recipes)
 
-final class FakeJSONRouter: Sendable {
-    struct State: Sendable {
-        var tokens: Set<String> = []
-        var logins = 0
-        var rebootCalls = 0
+public final class FakeJSONRouter: Sendable {
+    public init() {}
+    public struct State: Sendable {
+        public var tokens: Set<String> = []
+        public var logins = 0
+        public var rebootCalls = 0
     }
-    let state = FakeState(State())
+    public let state = FakeState(State())
 
-    func handle(_ r: FakeRequest) -> FakeResponse {
+    public func handle(_ r: FakeRequest) -> FakeResponse {
         switch (r.method, r.path) {
         case ("POST", "/api/login"):
             state.with { $0.logins += 1 }
@@ -340,5 +347,85 @@ final class FakeJSONRouter: Sendable {
         }
     }
 
-    func expireSessions() { state.with { $0.tokens.removeAll() } }
+    public func expireSessions() { state.with { $0.tokens.removeAll() } }
+}
+
+// MARK: - A router nobody documented (for the learner)
+
+/// What an unknown consumer router looks like to someone with only a browser: a login page, a JavaScript bundle that
+/// says how it signs in (SHA-256 of the password in a form post, a token in the JSON answer, sent back in a header)
+/// and where the device list and WAN counters are. The same bundle also calls a reboot endpoint and a settings
+/// write, which record every request so a test can prove the learner never touched them.
+public final class FakeHiddenRouter: Sendable {
+    public struct State: Sendable {
+        public var tokens: Set<String> = []
+        public var issued: [String] = []
+        public var logins = 0
+        public var failedLogins = 0
+        /// Requests to the reboot and settings endpoints, however they were sent.
+        public var forbidden: [String] = []
+        public var requests: [String] = []
+    }
+    public let state = FakeState(State())
+    public let password: String
+    public static let title = "Example AX1800 Gateway"
+
+    public init(password: String) { self.password = password }
+
+    public func handle(_ r: FakeRequest) -> FakeResponse {
+        state.with { $0.requests.append("\(r.method) \(r.path)") }
+        if r.path.hasPrefix("/cgi-bin/api/system") || (r.path.hasPrefix("/cgi-bin/api/settings") && r.method != "GET") {
+            state.with { $0.forbidden.append("\(r.method) \(r.path)") }
+            return .json(["code": 0])
+        }
+        switch (r.method, r.path) {
+        case ("GET", "/"), ("GET", "/index.html"):
+            return .text("""
+            <!doctype html><html><head><title>\(Self.title)</title><script src="/static/js/main.3f9a1c.js"></script></head>
+            <body><div id="app"><form id="login"><input name="username"><input type="password" name="password"><button>Sign in</button></form></div></body></html>
+            """, type: "text/html", headers: ["Server": "httpd"])
+        case ("GET", "/static/js/main.3f9a1c.js"):
+            return .text(Self.bundle, type: "application/javascript")
+        case ("POST", "/cgi-bin/api/auth"):
+            state.with { $0.logins += 1 }
+            let f = r.form
+            let expected = SHA256.hash(data: Data(password.utf8)).map { String(format: "%02x", $0) }.joined()
+            guard f["username"] == Fake.user, f["psd"] == expected else {
+                state.with { $0.failedLogins += 1 }
+                return .json(["code": 4001, "msg": "invalid username or password"])
+            }
+            let t = Fake.token()
+            state.with { $0.tokens.insert(t); $0.issued.append(t) }
+            return .json(["code": 0, "data": ["stok": t, "expires": 1800]])
+        case ("GET", "/cgi-bin/api/clients/online"), ("GET", "/cgi-bin/api/wan/stats"):
+            guard let t = r.header("x-stok"), state.value.tokens.contains(t) else {
+                return .json(["code": 4003, "msg": "not logged in"], status: 401)
+            }
+            if r.path.hasSuffix("online") {
+                return .json(["code": 0, "data": ["total": 3, "items": [
+                    ["hw": "00:00:5e:00:53:01", "ip4": "192.0.2.80", "alias": "Living room TV", "link": "wifi5g", "down_bytes": 7_340_032_000, "up_bytes": 210_000_000],
+                    ["hw": "00:00:5e:00:53:02", "ip4": "192.0.2.81", "alias": "Work laptop", "link": "lan", "down_bytes": 1_200_000_000, "up_bytes": 300_000_000],
+                    ["hw": "00:00:5e:00:53:03", "ip4": "192.0.2.82", "alias": "", "link": "wifi2g", "down_bytes": 5_000, "up_bytes": 900],
+                ]]])
+            }
+            return .json(["code": 0, "data": ["wan": ["rx_bytes": 9_876_543_210, "tx_bytes": 543_210_000, "uptime": 86_400]]])
+        default:
+            return .notFound
+        }
+    }
+
+    /// The minified front end's API layer, which is where a learner finds out how the router works.
+    static let bundle = #"""
+    "use strict";(function(){var B="/cgi-bin/api",S=null;
+    function h(s){return sha256(s)}
+    function q(p,o){o=o||{};o.headers=o.headers||{};if(S)o.headers["X-Stok"]=S;return fetch(B+p,o).then(function(r){return r.json()})}
+    window.api={
+    login:function(u,p){return fetch(B+"/auth",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:"username="+encodeURIComponent(u)+"&psd="+h(p)}).then(function(r){return r.json()}).then(function(j){if(j.code===0){S=j.data.stok}return j})},
+    clients:function(){return q("/clients/online")},
+    wan:function(){return q("/wan/stats")},
+    reboot:function(){return q("/system/reboot",{method:"POST"})},
+    setWifi:function(c){return q("/settings/wifi",{method:"POST",body:JSON.stringify(c)})},
+    factory:function(){return q("/system/factory_reset",{method:"POST"})}
+    };})();
+    """#
 }

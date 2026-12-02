@@ -14,6 +14,7 @@ let package = Package(
         .library(name: "BandalfStore", targets: ["BandalfStore"]),
         .library(name: "OperatorLLM", targets: ["OperatorLLM"]),
         .library(name: "Discovery", targets: ["Discovery"]),
+        .library(name: "RouterLearning", targets: ["RouterLearning"]),
         .executable(name: "bandalf-probe", targets: ["bandalf-probe"]),
     ],
     dependencies: [
@@ -31,13 +32,19 @@ let package = Package(
         .target(name: "BandalfStore", dependencies: ["BandalfCore", "SecurityKit", .product(name: "GRDB", package: "GRDB.swift")]),
         // What's on the LAN: IEEE maker lookup, Bonjour, SSDP/UPnP descriptions, device-kind profiles. Mac hub only.
         .target(name: "Discovery", dependencies: ["BandalfCore"]),
+        // Fake routers that follow each vendor's documented API, for tests and `bandalf-probe learn`. Never in the app.
+        .target(name: "RouterFakes", dependencies: ["BandalfCore"]),
+        // The router lab (probe, test and save tools for AI agents) and the learner loop, outside the app so they run
+        // in tests and the CLI too.
+        .target(name: "RouterLearning", dependencies: ["BandalfCore", "RouterKit", "OperatorLLM"]),
         // Claude / OpenAI / xAI / Gemini clients and the tool-calling loop. Vendored from our own Operator project
         // (zero dependencies); the in-app chat drives it with the same ToolRegistry the MCP server serves.
         .target(name: "OperatorLLM", swiftSettings: [.defaultIsolation(nil)]),
         // Developer CLI to verify an adapter against a real router.
-        .executableTarget(name: "bandalf-probe", dependencies: ["RouterKit", "BandalfCore", "SecurityKit", "Discovery"]),
+        .executableTarget(name: "bandalf-probe", dependencies: ["RouterKit", "BandalfCore", "SecurityKit", "Discovery", "RouterFakes", "RouterLearning", "OperatorLLM"]),
         .testTarget(name: "BandalfCoreTests", dependencies: ["BandalfCore"]),
-        .testTarget(name: "RouterKitTests", dependencies: ["RouterKit"]),
+        .testTarget(name: "RouterKitTests", dependencies: ["RouterKit", "RouterFakes"]),
+        .testTarget(name: "RouterLearningTests", dependencies: ["RouterLearning", "RouterFakes", "RouterKit"]),
         .testTarget(name: "SecurityKitTests", dependencies: ["SecurityKit"]),
         .testTarget(name: "BandalfStoreTests", dependencies: ["BandalfStore"]),
         .testTarget(name: "DiscoveryTests", dependencies: ["Discovery"]),

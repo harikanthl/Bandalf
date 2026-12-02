@@ -21,7 +21,7 @@ struct SetupView: View {
     @State private var detection: RouterDetect.Result?
     @State private var community: RecipeCatalog.Entry?
     @State private var detecting = false
-    @Environment(RouterLearner.self) private var learner
+    @Environment(RouterLearnerModel.self) private var learner
     @Environment(ChatModel.self) private var chat
 
     var body: some View {

@@ -5,6 +5,7 @@
 
 import BandalfCore
 import Foundation
+import RouterFakes
 import Testing
 @testable import RouterKit
 
@@ -252,6 +253,20 @@ private let a = DeviceID(mac: Fake.macA)!, b = DeviceID(mac: Fake.macB)!
         _ = try await adapter.snapshot()
         #expect(router.state.value.logins == 2)
         #expect(router.state.value.rebootCalls == 0)
+    }
+
+    @Test func linkNamesBecomeWiredOrWiFi() {
+        let cases: [(Any?, LinkMedium)] = [
+            (true, .wired), (0, .wifi(band: nil)), ("yes", .wired), ("lan", .wired), ("LAN1", .wired), ("eth0", .wired),
+            ("Ethernet", .wired), ("wifi5g", .wifi(band: "5 GHz")), ("wifi2g", .wifi(band: "2.4 GHz")), ("2.4G", .wifi(band: "2.4 GHz")),
+            ("wlan1", .wifi(band: nil)), ("802.11ax", .wifi(band: nil)), ("6G", .wifi(band: "6 GHz")), ("mesh-backhaul", .unknown), (nil, .unknown),
+        ]
+        for (value, expected) in cases { #expect(RecipeAdapter.medium(value) == expected, "\(value ?? "nil")") }
+    }
+
+    @Test func aRequestWithoutAMethodIsAGet() throws {
+        let r = try JSONDecoder().decode(RouterRecipe.Request.self, from: Data(#"{"path":"/api/devices"}"#.utf8))
+        #expect(r.method == "GET" && r.path == "/api/devices")
     }
 
     @Test func aRecipeThatWouldRebootIsRefused() {

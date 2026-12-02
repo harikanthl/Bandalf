@@ -4,6 +4,7 @@
 //
 //   swift run bandalf-probe [--host 192.168.31.1] [--user admin] [--pin <sha256>] [--watch <seconds>]
 //   swift run bandalf-probe discover     (Bonjour + SSDP + maker lookup, no router login)
+//   swift run bandalf-probe learn        (the router learner with a real model, against a fake router; see Learn.swift)
 //
 // The password is read from the terminal without echo. It is sent only to the router and never stored or printed.
 
@@ -105,6 +106,10 @@ func medium(_ m: LinkMedium) -> String {
     case .wired: "wired*"
     case .unknown: "?"
     }
+}
+
+if CommandLine.arguments.dropFirst().first == "learn" {
+    exit(await runLearn(Array(CommandLine.arguments.dropFirst(2))))
 }
 
 if CommandLine.arguments.dropFirst().first == "security" {
