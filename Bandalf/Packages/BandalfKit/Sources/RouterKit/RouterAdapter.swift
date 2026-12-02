@@ -17,6 +17,10 @@ public struct RouterCapabilities: OptionSet, Sendable, Hashable {
     public static let wifiSettings    = RouterCapabilities(rawValue: 1 << 5)
     public static let guestNetwork    = RouterCapabilities(rawValue: 1 << 6)
     public static let portForwards    = RouterCapabilities(rawValue: 1 << 7)
+    /// Reads which DNS servers the router uses (`readDNS`).
+    public static let dnsRead         = RouterCapabilities(rawValue: 1 << 8)
+    /// Changes them for the whole home (`writeDNS`).
+    public static let dnsSettings     = RouterCapabilities(rawValue: 1 << 9)
 }
 
 public enum LinkMedium: Hashable, Sendable, Codable {
@@ -69,6 +73,12 @@ public protocol RouterAdapter: Sendable {
     func setPaused(_ id: DeviceID, paused: Bool) async throws
     /// Restart the router (`.reboot`).
     func reboot() async throws
+    /// The DNS servers the router uses or hands to devices (`.dnsRead`).
+    func readDNS() async throws -> RouterDNS
+    /// Set them (`.dnsSettings`). `automatic` goes back to the provider's.
+    func writeDNS(_ dns: RouterDNS) async throws
+    /// Maker, model and firmware version, as the router reports them.
+    func deviceInfo() async throws -> RouterDeviceInfo
 }
 
 public enum RouterError: Error, Sendable, Equatable, CustomStringConvertible {

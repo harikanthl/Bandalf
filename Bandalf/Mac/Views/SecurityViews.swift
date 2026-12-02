@@ -33,6 +33,10 @@ extension FindingSource {
         case .upnp: "miniupnp"
         case .router: "router check"
         case .quantum: "quantum-readiness probe"
+        case .nvd: "NIST NVD"
+        case .certificate: "certificate check"
+        case .bandalf: "Bandalf"
+        case .sentinel: "AdGuard Home (Sentinel)"
         }
     }
 }
@@ -135,6 +139,7 @@ struct SecuritySection: View {
 struct SecurityWindow: View {
     @Environment(SecurityCenter.self) private var security
     @State private var expanded: String?
+    @AppStorage("island.expert") private var expert = false
 
     var body: some View {
         ScrollView {
@@ -205,6 +210,10 @@ struct SecurityWindow: View {
                     }
                     if !f.cves.isEmpty {
                         Text(f.cves.joined(separator: ", ")).font(.caption.monospaced()).foregroundStyle(Palette.inkMuted)
+                    }
+                    if expert, let p = f.epss, let pct = f.epssPercentile {
+                        Text("EPSS: " + EPSS.describe(probability: p, percentile: pct))
+                            .font(.caption).foregroundStyle(Palette.inkMuted).fixedSize(horizontal: false, vertical: true)
                     }
                     ForEach(f.evidence.prefix(6), id: \.self) { e in
                         Text("· \(e)").font(.caption.monospaced()).foregroundStyle(Palette.inkFaint).lineLimit(2).textSelection(.enabled)

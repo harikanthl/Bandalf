@@ -55,6 +55,8 @@ final class AppState {
         remote = RemoteAccess(server: agents, registry: tools)
         let remote = remote
         security.outsideScan = { await remote.selfScan() }
+        security.routerFirmware = { [unowned monitor] in try await monitor.routerFirmware() }
+        security.agentLog = { [unowned tools] in tools.audit.verify() }
         // Teaching Bandalf new routers: the lab's tools for any agent, and Bandalf's own learner.
         lab = RouterLabTools(monitor: monitor, registry: tools)
         health = HealthCenter(monitor: monitor, alerts: alerts)
@@ -62,7 +64,7 @@ final class AppState {
         digest.health = health
         learner = RouterLearnerModel(registry: tools, chat: chat)
         // The notch island (or a top-centre pill on Macs without a notch).
-        island = IslandController(monitor: monitor, security: security, alerts: alerts)
+        island = IslandController(monitor: monitor, security: security, alerts: alerts, approvals: tools.approvals)
         agents.start()
     }
 }

@@ -418,6 +418,7 @@ struct SettingsPage: View {
                     Button("Change router or plan…") { openWindow(id: "setup"); NSApp.activate() }
                         .buttonStyle(ChipButtonStyle())
                 }
+                SentinelCard()
                 Card(title: "Security checks") {
                     Toggle(isOn: Binding(get: { security.defaultLoginConsent == true }, set: { security.defaultLoginConsent = $0 })) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -447,7 +448,7 @@ struct SettingsPage: View {
                     Toggle(isOn: $islandExpert) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Expert details").foregroundStyle(Palette.ink)
-                            Text("Show CVE and rule IDs and targets in the security card.").font(.caption).foregroundStyle(Palette.inkMuted)
+                            Text("Show CVE and rule IDs and targets in the notch's security card, and each CVE's exploit likelihood (EPSS, by FIRST.org) in the security window.").font(.caption).foregroundStyle(Palette.inkMuted)
                         }
                     }
                     .toggleStyle(.switch)

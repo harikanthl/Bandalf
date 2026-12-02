@@ -108,6 +108,21 @@ func medium(_ m: LinkMedium) -> String {
     }
 }
 
+if CommandLine.arguments.dropFirst().first == "sentinel" {
+    await runSentinel(Array(CommandLine.arguments.dropFirst(2)))
+    exit(0)
+}
+
+if CommandLine.arguments.dropFirst().first == "certs" {
+    await runCerts(Array(CommandLine.arguments.dropFirst(2)))
+    exit(0)
+}
+
+if CommandLine.arguments.dropFirst().first == "firmware" {
+    await runFirmware(Array(CommandLine.arguments.dropFirst(2)))
+    exit(0)
+}
+
 if CommandLine.arguments.dropFirst().first == "learn" {
     exit(await runLearn(Array(CommandLine.arguments.dropFirst(2))))
 }

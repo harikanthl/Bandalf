@@ -92,6 +92,13 @@ public final class BandalfStore: Sendable {
                 UPDATE finding SET tool = (SELECT scan.tool FROM scan WHERE scan.id = finding.lastScan) WHERE tool IS NULL
                 """)
         }
+        // EPSS (FIRST) for CVE findings: the chance of exploitation in 30 days and its percentile.
+        m.registerMigration("v3-finding-epss") { db in
+            try db.alter(table: "finding") { t in
+                t.add(column: "epss", .double)
+                t.add(column: "epssPercentile", .double)
+            }
+        }
         return m
     }
 
@@ -398,11 +405,14 @@ struct FindingRow: Codable, FetchableRecord, PersistableRecord {
     var lastScan: Int64?
     /// The check that produced it (`scan.tool`); nil only for rows from before v2 that no scan names.
     var tool: String?
+    var epss: Double?
+    var epssPercentile: Double?
 
     init(_ f: Finding, firstSeen: Date, lastSeen: Date, scan: Int64) {
         id = f.id; source = f.source.rawValue; rule = f.rule; severity = f.severity.rawValue
         title = f.title; detail = f.detail; fix = f.fix; target = f.target
         evidence = f.evidence; cves = f.cves; references = f.references; exploited = f.exploitedInTheWild
+        epss = f.epss; epssPercentile = f.epssPercentile
         self.firstSeen = firstSeen; self.lastSeen = lastSeen; lastScan = scan
     }
 
@@ -412,6 +422,8 @@ struct FindingRow: Codable, FetchableRecord, PersistableRecord {
                         target: target, evidence: evidence, cves: cves, references: references, foundAt: firstSeen)
         f.id = id
         f.exploitedInTheWild = exploited
+        f.epss = epss
+        f.epssPercentile = epssPercentile
         return StoredFinding(finding: f, firstSeen: firstSeen, lastSeen: lastSeen)
     }
 }

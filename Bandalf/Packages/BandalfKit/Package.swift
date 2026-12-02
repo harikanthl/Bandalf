@@ -45,7 +45,7 @@ let package = Package(
         .testTarget(name: "BandalfCoreTests", dependencies: ["BandalfCore"]),
         .testTarget(name: "RouterKitTests", dependencies: ["RouterKit", "RouterFakes"]),
         .testTarget(name: "RouterLearningTests", dependencies: ["RouterLearning", "RouterFakes", "RouterKit"]),
-        .testTarget(name: "SecurityKitTests", dependencies: ["SecurityKit"]),
+        .testTarget(name: "SecurityKitTests", dependencies: ["SecurityKit", "RouterFakes"]),
         .testTarget(name: "BandalfStoreTests", dependencies: ["BandalfStore"]),
         .testTarget(name: "DiscoveryTests", dependencies: ["Discovery"]),
         .testTarget(name: "OperatorLLMTests", dependencies: ["OperatorLLM"]),

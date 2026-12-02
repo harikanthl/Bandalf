@@ -248,7 +248,8 @@ public final class RouterLab {
                     "body": "<withheld: this answer contains part of the router password>", "truncated": false]
         }
         let secrets = ctxNow.secretForms + cookies.map(\.value).filter { $0.count >= 6 }
-        let text = Self.redact(raw, secrets: secrets)
+        // Router pages quote device names: anything in them aimed at an AI is withheld in place.
+        let text = UntrustedText.neutralize(Self.redact(raw, secrets: secrets))
         return ["status": response.statusCode, "headers": headers, "token_remembered": sessions[client]?.token != nil,
                 "body": String(text.prefix(8000)), "truncated": text.count > 8000]
     }

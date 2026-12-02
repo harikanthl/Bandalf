@@ -72,6 +72,9 @@ public extension RouterAdapter {
     func logout() async {}
     func setPaused(_ id: DeviceID, paused: Bool) async throws { throw RouterError.unsupported("\(displayName) can't pause devices from Bandalf yet.") }
     func reboot() async throws { throw RouterError.unsupported("\(displayName) can't be restarted from Bandalf yet.") }
+    func readDNS() async throws -> RouterDNS { throw RouterError.unsupported("Bandalf can't read \(displayName)'s DNS settings yet.") }
+    func writeDNS(_ dns: RouterDNS) async throws { throw RouterError.unsupported("Bandalf can't change \(displayName)'s DNS settings.") }
+    func deviceInfo() async throws -> RouterDeviceInfo { throw RouterError.unsupported("\(displayName) doesn't report its firmware version to Bandalf.") }
 }
 
 /// Everything needed to build an adapter.
@@ -85,12 +88,15 @@ public struct RouterConnection: Sendable {
     public var lanClients: @Sendable () async -> [ClientSnapshot]
     /// For `.recipe`.
     public var recipe: RouterRecipe?
+    /// An API key, for routers whose supported API for changes takes one (UniFi's Integration API). nil = none saved.
+    public var apiKey: @Sendable () async -> String?
 
     public init(kind: RouterKind, host: String, username: String, pinnedFingerprint: String?,
                 password: @escaping @Sendable () async throws -> String,
-                lanClients: @escaping @Sendable () async -> [ClientSnapshot] = { [] }, recipe: RouterRecipe? = nil) {
+                lanClients: @escaping @Sendable () async -> [ClientSnapshot] = { [] }, recipe: RouterRecipe? = nil,
+                apiKey: @escaping @Sendable () async -> String? = { nil }) {
         self.kind = kind; self.host = host; self.username = username; self.pinnedFingerprint = pinnedFingerprint
-        self.password = password; self.lanClients = lanClients; self.recipe = recipe
+        self.password = password; self.lanClients = lanClients; self.recipe = recipe; self.apiKey = apiKey
     }
 }
 

@@ -12,7 +12,9 @@ import Foundation
 /// - Reboot: `DeviceConfig:1 Reboot`.
 public actor FritzBoxAdapter: RouterAdapter {
     public nonisolated let displayName = "FRITZ!Box"
-    public nonisolated let capabilities: RouterCapabilities = [.listClients, .wanBytes, .pauseDevice, .reboot]
+    /// No `.dnsSettings`: AVM marked TR-064's `X_SetDNSServers` unsupported in 2017; DNS is changed in the FRITZ!Box's
+    /// own page (Internet › Account Information › DNS Server).
+    public nonisolated let capabilities: RouterCapabilities = [.listClients, .wanBytes, .pauseDevice, .reboot, .dnsRead]
 
     private let base: URL
     private let c: RouterConnection
@@ -52,6 +54,35 @@ public actor FritzBoxAdapter: RouterAdapter {
     public func reboot() async throws {
         try await ensureCredential()
         _ = try await soap("deviceconfig", "urn:dslforum-org:service:DeviceConfig:1", "Reboot")
+    }
+
+    /// TR-064 `DeviceInfo` `GetInfo`: model and software version ("164.07.57" = FRITZ!OS 7.57 on that hardware).
+    public func deviceInfo() async throws -> RouterDeviceInfo {
+        try await ensureCredential()
+        let v = try await soap("deviceinfo", "urn:dslforum-org:service:DeviceInfo:1", "GetInfo")
+        guard let software = v["NewSoftwareVersion"] else { throw RouterError.malformedResponse("GetInfo: no software version") }
+        let parts = software.split(separator: ".")
+        let os = parts.count >= 3 ? "\(Int(parts[parts.count - 2]) ?? 0).\(parts[parts.count - 1])" : software
+        let model = v["NewModelName"] ?? "FRITZ!Box"
+        // "FRITZ!Box 7590 AX" → fritz\!box_7590_ax_firmware, as NVD writes per-model AVM firmware.
+        let perModel = model.lowercased().replacingOccurrences(of: "!", with: "\\!").replacingOccurrences(of: " ", with: "_")
+        return RouterDeviceInfo(vendor: "AVM", model: model, firmware: software,
+                                cpeBases: ["cpe:2.3:o:avm:fritz\\!os", "cpe:2.3:o:avm:fritz\\!_os", "cpe:2.3:o:avm:\(perModel)_firmware"],
+                                cpeVersion: os)
+    }
+
+    /// `WANIPConnection` `X_GetDNSServers` (comma-separated). Whether they're the provider's isn't reported, so a
+    /// filtering resolver among them is the only "not automatic" Bandalf can tell.
+    public func readDNS() async throws -> RouterDNS {
+        try await ensureCredential()
+        let v = try await soap("wanipconnection1", "urn:dslforum-org:service:WANIPConnection:1", "X_GetDNSServers")
+        let servers = (v["NewDNSServers"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let filtering = servers.contains { s in ProtectiveDNS.all.contains { $0.servers.contains(s) } }
+        return RouterDNS(servers: servers, automatic: !filtering)
+    }
+
+    public func writeDNS(_ dns: RouterDNS) async throws {
+        throw RouterError.unsupported("A FRITZ!Box doesn't let apps change its DNS servers. Set them in its own page: Internet › Account Information › DNS Server.")
     }
 
     private func ensureCredential() async throws {

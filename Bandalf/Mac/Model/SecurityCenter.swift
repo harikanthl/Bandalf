@@ -27,6 +27,8 @@ final class SecurityCenter {
         /// The router's address and admin user (the password itself is read from the Keychain only for the check).
         var routerHost: String = ""
         var routerUser: String = ""
+        /// What each device calls itself (host name, announced name, model), unscreened, by address.
+        var deviceNames: [String: [String]] = [:]
     }
 
     /// nil = not asked yet. Testing factory passwords means logging in to the user's devices, so it's opt-in.
@@ -63,6 +65,7 @@ final class SecurityCenter {
 
     /// Daily automatic scan once the router is connected (targets come from the monitor).
     func startAutomaticScans(context: @escaping @MainActor () -> Context) {
+        startSentinelPolling()
         autoTask?.cancel()
         autoTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(120)) // let the first polls fill the device list
@@ -143,16 +146,40 @@ final class SecurityCenter {
             }
         }
 
+        state = .running(step: "Checking certificates and the router's firmware…")
+        fresh.formUnion(await record(tool: "certificates", source: .certificate) {
+            CertificateExpiry.findings(await Self.certificateObservations(ports: ports), labels: ctx.labels)
+        })
+        if let routerFirmware {
+            do {
+                let id = try await routerFirmware()
+                fresh.formUnion(await record(tool: "firmware", source: .nvd) {
+                    let records = try await FirmwareCVEs.lookup(id, cacheDirectory: Self.cache)
+                    return await self.enrich(FirmwareCVEs.findings(records, identity: id, router: ctx.routerHost))
+                })
+            } catch {
+                problems.append("Couldn't check the router's firmware for known vulnerabilities: \(error)")
+            }
+        }
+        if let client = sentinelClient {
+            fresh.formUnion(await record(tool: "sentinel", source: .sentinel) {
+                let report = try await client.report()
+                self.sentinel = report
+                return SentinelClient.findings(hits: try await client.malwareHits(), report: report, labels: ctx.labels)
+            })
+        }
+        fresh.formUnion(await record(tool: "ai-names", source: .bandalf) { AgentSafety.nameFindings(ctx.deviceNames, labels: ctx.labels) })
+        if let agentLog {
+            fresh.formUnion(await record(tool: "agent-log", source: .bandalf) { AgentSafety.logFindings(agentLog()) })
+        }
+
         state = .running(step: "Testing devices for known vulnerabilities (nuclei)…")
         let targets = PortProbe.nucleiTargets(for: ports.filter { !$0.open.isEmpty })
         fresh.formUnion(await record(tool: "nuclei", source: .nuclei) {
             var opts = NucleiOptions()
             opts.includeDefaultLogins = self.defaultLoginConsent == true
-            var f = targets.isEmpty ? [] : try await NucleiScan.run(targets: targets, options: opts, timeout: .seconds(600))
-            if let kev = await KEVCatalog.load(cacheDirectory: URL.cachesDirectory.appending(path: "Bandalf")) {
-                f = kev.annotate(f)
-            }
-            return f
+            let f = targets.isEmpty ? [] : try await NucleiScan.run(targets: targets, options: opts, timeout: .seconds(600))
+            return await self.enrich(f)
         })
 
         state = .idle
@@ -211,6 +238,118 @@ final class SecurityCenter {
 
     /// Set by the app when the relay is available: an outside-in port check of the home's public address.
     @ObservationIgnored var outsideScan: (() async -> (ip: String, open: [Int])?)?
+    // MARK: Sentinel (AdGuard Home on an always-on box; sentinel/compose.yaml)
+
+    struct SentinelConfig: Codable, Equatable {
+        var url: String
+        var user: String
+    }
+    private(set) var sentinelConfig: SentinelConfig? = UserDefaults.standard.data(forKey: "sentinel.config")
+        .flatMap { try? JSONDecoder().decode(SentinelConfig.self, from: $0) }
+    private(set) var sentinel: SentinelReport?
+    private(set) var sentinelError: String?
+    @ObservationIgnored private var sentinelTask: Task<Void, Never>?
+    private static let sentinelPasswordAccount = "sentinel-password"
+
+    private var sentinelClient: SentinelClient? {
+        guard let c = sentinelConfig, let url = URL(string: c.url), let pw = Keychain.secret(Self.sentinelPasswordAccount) else { return nil }
+        return SentinelClient(base: url, user: c.user, password: pw)
+    }
+
+    /// Tries the login first; saves only what works. Returns an error to show, or nil.
+    func connectSentinel(url raw: String, user: String, password: String) async -> String? {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.contains("://") { text = "http://" + text }
+        guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host() != nil else {
+            return "Enter the Sentinel's address, like http://192.168.1.53"
+        }
+        do {
+            let report = try await SentinelClient(base: url, user: user, password: password).report()
+            guard Keychain.setSecret(password, for: Self.sentinelPasswordAccount) else { return "Couldn't save the password in the Keychain." }
+            let config = SentinelConfig(url: url.absoluteString, user: user)
+            UserDefaults.standard.set(try? JSONEncoder().encode(config), forKey: "sentinel.config")
+            sentinelConfig = config
+            sentinel = report
+            sentinelError = nil
+            startSentinelPolling()
+            return nil
+        } catch {
+            return "\(error)"
+        }
+    }
+
+    func disconnectSentinel() {
+        sentinelTask?.cancel()
+        Keychain.deleteSecret(Self.sentinelPasswordAccount)
+        UserDefaults.standard.removeObject(forKey: "sentinel.config")
+        sentinelConfig = nil
+        sentinel = nil
+        sentinelError = nil
+    }
+
+    func refreshSentinel() async {
+        guard let client = sentinelClient else { return }
+        do {
+            sentinel = try await client.report()
+            sentinelError = nil
+        } catch {
+            sentinelError = "\(error)"
+        }
+    }
+
+    /// Every five minutes while connected.
+    func startSentinelPolling() {
+        sentinelTask?.cancel()
+        guard sentinelConfig != nil else { return }
+        sentinelTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refreshSentinel()
+                try? await Task.sleep(for: .seconds(300))
+            }
+        }
+    }
+
+    /// The router's model and firmware, from its adapter (throws where the router doesn't say).
+    @ObservationIgnored var routerFirmware: (() async throws -> FirmwareIdentity)?
+    /// The agent log's hash-chain check.
+    @ObservationIgnored var agentLog: (() -> AuditChain.Verification)?
+
+    private static var cache: URL { URL.cachesDirectory.appending(path: "Bandalf") }
+
+    /// CISA KEV and FIRST EPSS on findings with CVEs. EPSS is a ranking aid: if it can't be reached, findings go on
+    /// without it.
+    private func enrich(_ findings: [Finding]) async -> [Finding] {
+        guard findings.contains(where: { !$0.cves.isEmpty }) else { return findings }
+        var f = findings
+        if let kev = await KEVCatalog.load(cacheDirectory: Self.cache) { f = kev.annotate(f) }
+        do {
+            f = EPSS.annotate(f, scores: try await EPSS.fetch(Set(f.flatMap(\.cves))))
+        } catch {
+            problems.append("Couldn't fetch exploit likelihoods (EPSS) from FIRST.org: \(error.localizedDescription)")
+        }
+        return f
+    }
+
+    /// TLS admin pages among the open ports, read a few at a time.
+    static func certificateObservations(ports: [PortProbe.HostResult]) async -> [CertificateExpiry.Observation] {
+        let targets = ports.flatMap { r in r.open.filter { CertificateExpiry.tlsPorts.contains($0) }.map { (r.host, $0) } }
+        return await withTaskGroup(of: CertificateExpiry.Observation?.self) { group in
+            var out: [CertificateExpiry.Observation] = []
+            var next = 0
+            for _ in 0..<min(6, targets.count) {
+                let (h, p) = targets[next]; next += 1
+                group.addTask { await CertificateExpiry.observe(host: h, port: p) }
+            }
+            while let r = await group.next() {
+                if let r { out.append(r) }
+                if next < targets.count {
+                    let (h, p) = targets[next]; next += 1
+                    group.addTask { await CertificateExpiry.observe(host: h, port: p) }
+                }
+            }
+            return out
+        }
+    }
 
     static func outsideFindings(ip: String, open: [Int]) -> [Finding] {
         let risky: [Int: String] = [23: "Telnet", 445: "Windows file sharing", 3389: "Remote Desktop", 5900: "screen sharing (VNC)",

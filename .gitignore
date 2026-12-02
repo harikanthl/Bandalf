@@ -22,3 +22,5 @@ notarize-env.sh
 # Local API keys for development runs, never committed
 key.md
 *.key.md
+# Browser captures (session tokens), never committed
+*.har

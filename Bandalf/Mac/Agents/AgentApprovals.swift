@@ -32,6 +32,9 @@ final class AgentApprovals {
     /// could still be approved (and then retry it).
     @ObservationIgnored var timeout: Duration = .seconds(100)
     @ObservationIgnored private var panel: NSPanel?
+    /// Somewhere else to show requests (the notch island). Called with whether any are pending; returns true when it
+    /// took them, and the floating window stays away. nil, or false (island off), and the window shows them.
+    @ObservationIgnored var elsewhere: (@MainActor (_ pending: Bool) -> Bool)?
 
     func ask(tool: AgentTool, args: [String: Any], client: String) async -> Bool {
         // One pending request per client: a second one while the first waits is refused, not stacked behind it.
@@ -65,6 +68,9 @@ final class AgentApprovals {
         present()
     }
 
+    /// Show pending requests again, wherever they now belong (the island was turned off or came back).
+    func reshow() { present() }
+
     /// The buttons work once the request has been on screen for a moment.
     var buttonsReady: Bool { Date().timeIntervalSince(shownSince) > 1 }
 
@@ -75,6 +81,10 @@ final class AgentApprovals {
     }
 
     private func present() {
+        if elsewhere?(!queue.isEmpty) == true {
+            panel?.orderOut(nil)
+            return
+        }
         guard !queue.isEmpty else { panel?.orderOut(nil); return }
         if panel == nil {
             let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 240), styleMask: [.titled, .fullSizeContentView],

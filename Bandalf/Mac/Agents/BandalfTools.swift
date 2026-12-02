@@ -57,6 +57,68 @@ extension ToolRegistry {
                           return "The router is restarting. Bandalf reconnects when it's back."
                       },
 
+            AgentTool(name: "agent_activity", title: "What assistants did",
+                      description: "The latest entries of Bandalf's tamper-evident log of assistant activity: each tool call from outside the app and every change, who asked (as they named themselves), whether the person allowed it, and whether it worked. Also whether the log's hash chain is intact.",
+                      properties: ["limit": Schema.integer("How many recent entries (default 20).", min: 1, max: 100)],
+                      readOnly: true) { [unowned self] args in
+                          let v = audit.verify()
+                          let entries = audit.recent(JSON.int(args, "limit") ?? 20).reversed().map { e -> [String: Any] in
+                              ["seq": e.seq, "at": e.at.ISO8601Format(), "client": Self.screened(e.client), "tool": e.tool, "from_outside": e.outside,
+                               "approval": e.approval.rawValue, "worked": e.ok]
+                          }
+                          return ["intact": v.ok, "entries_total": v.entries, "first_broken_entry": v.brokenAt ?? NSNull(), "recent": entries]
+                      },
+
+            AgentTool(name: "sentinel_status", title: "Sentinel (whole-home DNS filter)",
+                      description: "The Bandalf Sentinel (AdGuard Home on an always-on box, if the person set one up): whether its protection is on, DNS lookups and how many it blocked in the last day (ads, trackers, malware), the most blocked domains, and which devices tried to reach malware or phishing sites. Read-only.",
+                      readOnly: true) { [unowned self] _ in
+                          guard security.sentinelConfig != nil else { return ["connected": false, "how": "Set up the Sentinel (sentinel/README.md in Bandalf's repository) and connect it in Settings › Sentinel."] }
+                          await security.refreshSentinel()
+                          var out: [String: Any] = ["connected": true]
+                          if let e = security.sentinelError { out["error"] = e }
+                          if let s = security.sentinel {
+                              out["adguard_home"] = s.version
+                              out["protection_on"] = s.protectionEnabled
+                              out["last_day"] = ["lookups": s.queries, "blocked": s.blocked, "blocked_malware_or_phishing": s.blockedMalware,
+                                                 "blocked_share": (s.blockedShare * 1000).rounded() / 1000]
+                              out["most_blocked"] = s.topBlocked.map { ["domain": Self.screenedText($0.name), "times": $0.count] }
+                          }
+                          out["malware_findings"] = security.findings.filter { $0.finding.rule == "dns.malware" }
+                              .map { ["device": $0.finding.target, "title": Self.screenedText($0.finding.title)] }
+                          return out
+                      },
+
+            AgentTool(name: "router_dns", title: "Whole-home DNS",
+                      description: "Which DNS servers the router uses or hands to every device, whether they filter malware (and which protective resolver it is), what the router had before Bandalf changed it, and whether Bandalf can change it on this router.",
+                      readOnly: true) { [unowned self] _ in
+                          await monitor.refreshRouterDNS()
+                          var out: [String: Any] = ["can_read": monitor.canReadRouterDNS, "can_change": monitor.canSetRouterDNS,
+                                                    "choices": ProtectiveDNS.all.map { ["id": $0.id, "name": $0.name, "blocks": $0.blocks] }]
+                          if let d = monitor.routerDNS {
+                              out["servers"] = d.servers
+                              out["providers_dns"] = d.automatic
+                              out["protective"] = ProtectiveDNS.matching(d).map { ["id": $0.id, "name": $0.name, "blocks": $0.blocks] } ?? NSNull()
+                          }
+                          if let e = monitor.routerDNSError { out["error"] = e }
+                          if let b = monitor.routerDNSBefore { out["before_bandalf"] = ["servers": b.servers, "providers_dns": b.automatic] }
+                          if monitor.needsAPIKey { out["needs"] = "a UniFi API key (UniFi console › Integrations), entered on Bandalf's Connection page" }
+                          return out
+                      },
+
+            AgentTool(name: "set_router_dns", title: "Change the whole home's DNS",
+                      description: "Point every device in the home at a protective DNS through the router (choice: quad9, cloudflare-family or adguard; see router_dns for what each blocks), or choice \"restore\" to put back what the router had before. The person approves it on their Mac. Devices pick it up as their address leases renew (minutes to a day); restarting Wi-Fi on a device applies it at once.",
+                      properties: ["choice": Schema.string("Which resolver, or restore.", enum: ProtectiveDNS.all.map(\.id) + ["restore"])],
+                      required: ["choice"], confirm: true) { [unowned self] args in
+                          let choice = JSON.string(args, "choice") ?? ""
+                          if choice == "restore" {
+                              let now = try await monitor.setRouterDNS(nil)
+                              return now.automatic ? "Restored: the router uses your internet provider's DNS again." : "Restored the router's previous DNS (\(now.servers.joined(separator: ", ")))."
+                          }
+                          guard let preset = ProtectiveDNS.named(choice) else { throw ToolError("Unknown choice \(choice).") }
+                          try await monitor.setRouterDNS(preset)
+                          return "Every device in the home now uses \(preset.name), which blocks \(preset.blocks). Devices switch over as they renew their connection."
+                      },
+
             AgentTool(name: "connection_health", title: "Connection health",
                       description: "Is the internet up right now (and if not, whether it's the router or the provider), uptime over the last 7 days, recent outages with causes and durations, the latest speed test (download, upload, responsiveness, latency), and whether this Mac's DNS blocks malware.",
                       readOnly: true) { [unowned self] _ in
@@ -122,7 +184,7 @@ extension ToolRegistry {
             AgentTool(name: "recent_alerts", title: "Recent alerts",
                       description: "The alerts Bandalf showed recently (new devices, usage spikes, plan thresholds, new security findings), newest first.",
                       readOnly: true) { [unowned self] _ in
-                          alerts.recent.map { ["title": $0.title, "body": $0.body, "at": $0.at.ISO8601Format()] }
+                          alerts.recent.map { ["title": Self.screenedText($0.title), "body": Self.screenedText($0.body), "at": $0.at.ISO8601Format()] }
                       },
         ]
     }
@@ -227,24 +289,30 @@ extension ToolRegistry {
         return out
     }
 
+    /// A name a device chose (or could have): screened before any model reads it (UntrustedText).
+    static func screened(_ s: String) -> String { UntrustedText.screen(s).text }
+    /// Our own sentences that quote device text (finding titles, alert bodies, evidence): instruction-like passages
+    /// withheld in place.
+    static func screenedText(_ s: String) -> String { UntrustedText.neutralize(String(s.prefix(1_000))) }
+
     private func device(_ r: Monitor.Row) -> [String: Any] {
-        var d: [String: Any] = ["id": Self.publicID(r.id), "name": r.name, "online": r.isOnline, "wired": r.isWired,
+        var d: [String: Any] = ["id": Self.publicID(r.id), "name": Self.screened(r.name), "online": r.isOnline, "wired": r.isWired,
                                 "metered": r.isMeasured, "today": Self.bytes(r.today), "cycle": Self.bytes(r.cycle),
                                 "private_address": r.id.isPrivateAddress]
         if let ip = r.ipv4 { d["ipv4"] = ip }
         if let p = r.profile {
             d["kind"] = p.kind.rawValue
             if let v = p.vendor { d["maker"] = v }
-            if let m = p.model { d["model"] = m }
+            if let m = p.model { d["model"] = Self.screened(m) }
             // Announced by the device itself: untrusted, like its name.
-            if let n = p.announcedName { d["announced_name"] = n }
+            if let n = p.announcedName { d["announced_name"] = Self.screened(n) }
         }
         return d
     }
 
     static func capabilityNames(_ c: RouterCapabilities) -> [String] {
         [(RouterCapabilities.listClients, "list_devices"), (.perDeviceBytes, "per_device_usage"), (.wanBytes, "household_total"),
-         (.pauseDevice, "pause_device"), (.reboot, "reboot")].filter { c.contains($0.0) }.map(\.1)
+         (.pauseDevice, "pause_device"), (.reboot, "reboot"), (.dnsRead, "read_dns"), (.dnsSettings, "change_dns")].filter { c.contains($0.0) }.map(\.1)
     }
 
     private func securityOverview() -> [String: Any] {
@@ -254,7 +322,7 @@ extension ToolRegistry {
                                   "untrusted_devices": p.untrustedDevices, "exposed_to_internet": p.exposed,
                                   "not_quantum_ready": p.notQuantumReady, "checks_that_could_not_run": p.scannerProblems]
         out["days_since_scan"] = p.scanAgeDays ?? NSNull()
-        out["untrusted"] = monitor.untrusted.map { ["id": Self.publicID($0.id), "name": $0.name, "kind": $0.profile?.kind.rawValue ?? "unknown",
+        out["untrusted"] = monitor.untrusted.map { ["id": Self.publicID($0.id), "name": Self.screened($0.name), "kind": $0.profile?.kind.rawValue ?? "unknown",
                                                     "maker": $0.profile?.vendor ?? NSNull()] as [String: Any] }
         return out
     }
@@ -269,13 +337,13 @@ extension ToolRegistry {
         if let ref = JSON.string(args, "device") {
             let r = try row(for: ref)
             let byDevice = try monitor.store.usageByDevice(in: span)
-            return ["period": name, "span": Self.span(span), "device": ["id": Self.publicID(r.id), "name": r.name],
+            return ["period": name, "span": Self.span(span), "device": ["id": Self.publicID(r.id), "name": Self.screened(r.name)],
                     "usage": Self.bytes(byDevice[r.id] ?? .zero)]
         }
         let byDevice = try monitor.store.usageByDevice(in: span)
         let names = Dictionary(uniqueKeysWithValues: monitor.rows.map { ($0.id, $0.name) })
         let breakdown = byDevice.filter { $0.value.total > 0 }.sorted { $0.value.total > $1.value.total }.map { id, c in
-            ["id": Self.publicID(id), "name": names[id] ?? "Unknown device", "usage": Self.bytes(c)] as [String: Any]
+            ["id": Self.publicID(id), "name": Self.screened(names[id] ?? "Unknown device"), "usage": Self.bytes(c)] as [String: Any]
         }
         return ["period": name, "span": Self.span(span), "household": Self.bytes(byDevice.values.reduce(.zero, +)), "by_device": breakdown]
     }
@@ -295,7 +363,7 @@ extension ToolRegistry {
         if let ref = JSON.string(args, "device") {
             let r = try row(for: ref)
             id = r.id
-            device = ["id": Self.publicID(r.id), "name": r.name]
+            device = ["id": Self.publicID(r.id), "name": Self.screened(r.name)]
         }
         let points = monitor.series(in: span, step: step, device: id).map { p -> [String: Any] in
             ["start": p.start.ISO8601Format(), "download": p.bytes.download, "upload": p.bytes.upload]
@@ -315,7 +383,7 @@ extension ToolRegistry {
             .sorted { ($0.finding.priority, $0.lastSeen) > ($1.finding.priority, $1.lastSeen) }
             .map { s -> [String: Any] in
                 let f = s.finding
-                return ["id": f.id, "title": f.title, "severity": Self.severityName(f.priority), "target": f.target,
+                return ["id": f.id, "title": Self.screenedText(f.title), "severity": Self.severityName(f.priority), "target": f.target,
                         "found_by": f.source.rawValue, "exploited_in_the_wild": f.exploitedInTheWild,
                         "first_seen": s.firstSeen.ISO8601Format()]
             }
@@ -334,13 +402,14 @@ extension ToolRegistry {
             throw ToolError("No open finding \(id). list_findings shows the ids (fixed ones drop off after the next scan).")
         }
         let f = s.finding
-        var out: [String: Any] = ["id": f.id, "title": f.title, "severity": Self.severityName(f.priority),
-                                  "rated_severity": Self.severityName(f.severity), "what_it_means": f.detail,
+        var out: [String: Any] = ["id": f.id, "title": Self.screenedText(f.title), "severity": Self.severityName(f.priority),
+                                  "rated_severity": Self.severityName(f.severity), "what_it_means": Self.screenedText(f.detail),
                                   "target": f.target, "found_by": f.source.rawValue, "rule": f.rule,
-                                  "exploited_in_the_wild": f.exploitedInTheWild, "evidence": f.evidence, "cves": f.cves,
+                                  "exploited_in_the_wild": f.exploitedInTheWild, "evidence": f.evidence.map(Self.screenedText), "cves": f.cves,
                                   "references": f.references, "first_seen": s.firstSeen.ISO8601Format(),
                                   "last_seen": s.lastSeen.ISO8601Format()]
         if let fix = f.fix { out["how_to_fix"] = fix }
+        if let p = f.epss, let pct = f.epssPercentile { out["epss"] = ["probability_30_days": p, "percentile": pct, "plain": EPSS.describe(probability: p, percentile: pct)] }
         return out
     }
 

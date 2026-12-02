@@ -62,6 +62,8 @@ struct IslandView: View {
             .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
         case .alert(let shown): IslandAlert(shown: shown, open: open, dismiss: dismiss)
             .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+        case .approval: IslandApproval()
+            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
         }
     }
 
@@ -282,6 +284,10 @@ private struct IslandSecurityCard: View {
                         }
                     }
                     Text(scanLine(p)).font(.caption).foregroundStyle(Palette.inkFaint)
+                    if let s = security.sentinel {
+                        Text("Sentinel: \(s.blocked.formatted()) of \(s.queries.formatted()) lookups blocked today" + (s.blockedMalware > 0 ? ", \(s.blockedMalware) malware" : ""))
+                            .font(.caption).foregroundStyle(s.blockedMalware > 0 ? Palette.ember : Palette.inkFaint).lineLimit(1)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -370,6 +376,56 @@ private struct IslandAlert: View {
         .padding(.horizontal, 18)
         .padding(.top, 12)
         .padding(.bottom, 12)
+    }
+}
+
+// MARK: - Assistant request
+
+/// The approvals window's question, in the island: which tool, with what, who asked (as a claim), the time left,
+/// Allow and Don't Allow. Allow works only once the request has been on screen a moment (`buttonsReady`), so a
+/// click meant for something else can't approve it.
+private struct IslandApproval: View {
+    @Environment(AgentApprovals.self) private var approvals
+
+    var body: some View {
+        if let request = approvals.queue.first {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "wand.and.sparkles").foregroundStyle(Palette.aether)
+                    Text("An assistant wants to: \(request.title)").font(.callout.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(2)
+                }
+                Text("Asked by an assistant that calls itself “\(request.client)”.").font(.caption).foregroundStyle(Palette.inkMuted).lineLimit(1)
+                ScrollView {
+                    Text(request.detail).font(.caption.monospaced()).foregroundStyle(Palette.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: 52)
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 9).fill(Palette.card))
+                HStack {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let left = max(0, Int(request.expires.timeIntervalSince(context.date).rounded()))
+                        Text("Refused in \(left / 60):\(String(format: "%02d", left % 60))")
+                            .font(.caption2.monospacedDigit()).foregroundStyle(Palette.inkFaint)
+                    }
+                    if approvals.queue.count > 1 {
+                        Text("· \(approvals.queue.count - 1) more").font(.caption2).foregroundStyle(Palette.inkFaint)
+                    }
+                    Spacer()
+                    Button("Don’t Allow") { approvals.answer(request.id, allow: false) }.buttonStyle(ChipButtonStyle())
+                    TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                        Button("Allow") { if approvals.buttonsReady { approvals.answer(request.id, allow: true) } }
+                            .buttonStyle(ChipButtonStyle(prominent: true))
+                            .disabled(!approvals.buttonsReady)
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Assistant request: \(request.title)")
+        }
     }
 }
 

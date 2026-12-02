@@ -40,6 +40,24 @@ public actor AsusAdapter: RouterAdapter {
         return RouterSnapshot(clients: clients, wan: nil, lan: nil, takenAt: now)
     }
 
+    /// The model and firmware from NVRAM (`productid`, `firmver`.`buildno`.`extendno`, e.g. 3.0.0.4.388.24231).
+    public func deviceInfo() async throws -> RouterDeviceInfo {
+        if !loggedIn { try await login() }
+        let hook = "hook=nvram_get(productid);nvram_get(firmver);nvram_get(buildno);nvram_get(extendno)"
+        var json = try? await http.json(form("appGet.cgi", hook)) as? [String: Any]
+        if json?["productid"] == nil {
+            try await login()
+            json = try await http.json(form("appGet.cgi", hook)) as? [String: Any]
+        }
+        guard let model = J.string(json?["productid"]), let firmver = J.string(json?["firmver"]) else {
+            throw RouterError.malformedResponse("no model or firmware in NVRAM")
+        }
+        let extend = J.string(json?["extendno"]).map { String($0.prefix { $0.isNumber }) } ?? ""
+        let version = [firmver, J.string(json?["buildno"]) ?? "", extend].filter { !$0.isEmpty }.joined(separator: ".")
+        return RouterDeviceInfo(vendor: "ASUS", model: model, firmware: version,
+                                cpeBases: ["cpe:2.3:o:asus:\(model.lowercased())_firmware"], cpeVersion: version)
+    }
+
     public func reboot() async throws {
         if !loggedIn { try await login() }
         _ = try await http.send(form("applyapp.cgi", "action_mode=reboot"))

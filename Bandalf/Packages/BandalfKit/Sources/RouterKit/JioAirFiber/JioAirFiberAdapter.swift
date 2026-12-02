@@ -54,6 +54,23 @@ public actor JioAirFiberAdapter: RouterAdapter {
         }
     }
 
+    /// `getSystemInformation`: the model and firmware ("GMOBJIO_JIDU6801_R3.2.6"). Jio isn't a product NVD lists
+    /// for this model, so there's no CPE.
+    public func deviceInfo() async throws -> RouterDeviceInfo {
+        try await withSession {
+            let info: FlatJSON? = try await self.call("getSystemInformation")
+            let flat = info?.values ?? [:]
+            func pick(_ words: [String]) -> String? {
+                for w in words { if let hit = flat.first(where: { $0.key.lowercased().hasSuffix(w) && !$0.value.isEmpty }) { return hit.value } }
+                return nil
+            }
+            guard let firmware = pick(["firmwareversion", "softwareversion", "fwversion", "swversion", "firmware", "version"]) else {
+                throw RouterError.malformedResponse("getSystemInformation: no firmware version (fields: \(flat.keys.sorted().prefix(20).joined(separator: ", ")))")
+            }
+            return RouterDeviceInfo(vendor: "Jio", model: pick(["modelname", "productclass", "model", "devicename"]) ?? "AirFiber", firmware: firmware)
+        }
+    }
+
     public func logout() async {
         guard let token else { return }
         struct LogoutParams: Encodable { let authHeader: String }
@@ -204,5 +221,41 @@ public actor JioAirFiberAdapter: RouterAdapter {
         guard let h = raw?.trimmingCharacters(in: .whitespaces), !h.isEmpty else { return nil }
         let placeholders = ["not available", "unknown", "n/a", "*", "-", "none"]
         return placeholders.contains(h.lowercased()) ? nil : h
+    }
+}
+
+/// Any JSON, flattened to dotted keys and scalar strings (for answers whose shape isn't fixed).
+struct FlatJSON: Decodable, Sendable {
+    var values: [String: String] = [:]
+
+    private struct Key: CodingKey {
+        var stringValue: String
+        var intValue: Int?
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { stringValue = String(intValue); self.intValue = intValue }
+    }
+
+    init(from decoder: any Decoder) throws {
+        try Self.walk(decoder, prefix: "", into: &values, depth: 0)
+    }
+
+    private static func walk(_ d: any Decoder, prefix: String, into out: inout [String: String], depth: Int) throws {
+        guard depth < 6 else { return }
+        if let c = try? d.container(keyedBy: Key.self) {
+            for k in c.allKeys {
+                let sub = try c.superDecoder(forKey: k)
+                try walk(sub, prefix: prefix.isEmpty ? k.stringValue : "\(prefix).\(k.stringValue)", into: &out, depth: depth + 1)
+            }
+        } else if var a = try? d.unkeyedContainer() {
+            var i = 0
+            while !a.isAtEnd, i < 50 {
+                try walk(try a.superDecoder(), prefix: "\(prefix).\(i)", into: &out, depth: depth + 1)
+                i += 1
+            }
+        } else if let c = try? d.singleValueContainer() {
+            if let s = try? c.decode(String.self) { out[prefix] = s }
+            else if let n = try? c.decode(Double.self) { out[prefix] = n == n.rounded() ? String(Int(n)) : String(n) }
+            else if let b = try? c.decode(Bool.self) { out[prefix] = b ? "true" : "false" }
+        }
     }
 }

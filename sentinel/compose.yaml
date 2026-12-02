@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Bandalf Sentinel: an always-on sensor for the whole home, on a Raspberry Pi or any Docker host.
+# Stage 1 is AdGuard Home (GPL-3.0, AdguardTeam/AdGuardHome) as the network's DNS server: it blocks malware,
+# phishing and trackers for every device and tells Bandalf what it blocked and for whom.
+# Suricata, Zeek and CrowdSec join in later stages.
+#
+#   docker compose up -d        then open http://<this-host>:3000 once to create the admin login
+#
+# Pinned to AdGuard Home v1.0.0 (2026-11-19) by digest: an update is a deliberate edit here, not a surprise.
+
+name: bandalf-sentinel
+
+services:
+  adguardhome:
+    image: adguard/adguardhome:v1.0.0@sha256:f00a586f0d1caa74f149340bfb225014960310488ffa838406b89256900a96c2
+    container_name: bandalf-adguardhome
+    restart: unless-stopped
+    # Host networking: DNS on port 53 for the whole LAN, and AdGuard Home sees each device's real address (bridge
+    # networking would show every query as coming from Docker's gateway, and per-device reports would be useless).
+    network_mode: host
+    volumes:
+      - ./adguardhome/work:/opt/adguardhome/work
+      - ./adguardhome/conf:/opt/adguardhome/conf
+    cap_add:
+      - NET_BIND_SERVICE
+    # The admin page and API (setup on :3000 the first time, then the port chosen there, 80 by default).
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s

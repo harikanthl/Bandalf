@@ -25,6 +25,10 @@ public enum FindingSource: String, Codable, Sendable {
     case upnp        // miniupnp (BSD-3)
     case router      // router adapter checks
     case quantum     // Bandalf's post-quantum readiness probes (SSH KEXINIT, TLS key_share)
+    case nvd         // NIST National Vulnerability Database (router firmware CVEs)
+    case certificate // TLS certificates on the LAN (expiry)
+    case bandalf     // Bandalf's own checks (names that target AI assistants, the agent log)
+    case sentinel    // AdGuard Home on the Bandalf Sentinel (GPL-3)
 }
 
 /// One security problem, in a single shape no matter which tool found it.
@@ -46,6 +50,10 @@ public struct Finding: Codable, Sendable, Hashable, Identifiable {
     public var cves: [String]
     /// On CISA's Known Exploited Vulnerabilities list: attackers are using this right now.
     public var exploitedInTheWild: Bool
+    /// FIRST EPSS for the most likely of `cves`: the chance it's exploited in the next 30 days (0–1), and how it ranks
+    /// against every CVE (percentile, 0–1). Shown in expert mode.
+    public var epss: Double?
+    public var epssPercentile: Double?
     public var references: [String]
     public var foundAt: Date
 

@@ -98,7 +98,7 @@ final class Monitor {
         phase = .needsSetup
         profiles = Self.loadProfiles()
         trusted = Set((UserDefaults.standard.stringArray(forKey: "trust.devices") ?? []).compactMap(DeviceID.init(mac:)))
-        refreshViews()
+        scheduleRefreshViews()
         if config.isConfigured { start() }
     }
 
@@ -116,12 +116,12 @@ final class Monitor {
         config.cycleStartDay = startDay
         config.capGB = capGB
         config.save()
-        refreshViews()
+        scheduleRefreshViews()
     }
 
     func rename(_ id: DeviceID, to name: String) {
         try? store.rename(id, to: name)
-        refreshViews()
+        scheduleRefreshViews()
     }
 
     /// Poll now, or join the poll already running (two at once would log in twice and log each other out).
@@ -174,7 +174,7 @@ final class Monitor {
             ipv6ByDevice = Dictionary(snap.clients.map { ($0.id, $0.ipv6) }, uniquingKeysWith: { $0 + $1 })
             lastUpdate = snap.takenAt
             phase = .live
-            refreshViews()
+            await refreshViews()
             if !trustBaselineDone {
                 trusted.formUnion(rows.map(\.id))
                 saveTrusted()
@@ -233,9 +233,15 @@ final class Monitor {
     var scanContext: SecurityCenter.Context {
         var hosts = Set(rows.compactMap(\.ipv4))
         hosts.insert(config.host)
-        let labels = Dictionary(rows.compactMap { r in r.ipv4.map { ($0, r.name) } }, uniquingKeysWith: { a, _ in a })
-        let v6 = rows.map { (name: $0.name, ipv6: ipv6ByDevice[$0.id] ?? []) }
-        return .init(hosts: hosts.sorted(), labels: labels, ipv6: v6, routerHost: config.host, routerUser: config.username)
+        // Labels end up in finding titles an AI reads: screened. The raw names go to the check that looks for names
+        // aimed at AI assistants.
+        let labels = Dictionary(rows.compactMap { r in r.ipv4.map { ($0, UntrustedText.screen(r.name).text) } }, uniquingKeysWith: { a, _ in a })
+        let v6 = rows.map { (name: UntrustedText.screen($0.name).text, ipv6: ipv6ByDevice[$0.id] ?? []) }
+        let names = Dictionary(rows.compactMap { r -> (String, [String])? in
+            guard let ip = r.ipv4 else { return nil }
+            return (ip, [r.hostname, r.profile?.announcedName, r.profile?.model].compactMap { $0 })
+        }, uniquingKeysWith: { $0 + $1 })
+        return .init(hosts: hosts.sorted(), labels: labels, ipv6: v6, routerHost: config.host, routerUser: config.username, deviceNames: names)
     }
 
     /// The adapter for a config: built-in families, a learned recipe, or UPnP. For routers that don't list devices,
@@ -261,9 +267,12 @@ final class Monitor {
                 }
                 return byMAC.map { ClientSnapshot(id: $0.key, ipv4: $0.value) }
             },
-            recipe: config.recipeName.flatMap(RecipeStore.load))
+            recipe: config.recipeName.flatMap(RecipeStore.load),
+            apiKey: { Keychain.secret(Self.apiKeyAccount(host: host)) })
         return RouterFactory.make(connection)
     }
+
+    nonisolated static func apiKeyAccount(host: String) -> String { "router-api-key.\(host)" }
 
     /// Pause or resume a device's internet through the router (approval is the caller's job).
     func setPaused(_ id: DeviceID, paused on: Bool) async throws {
@@ -277,6 +286,76 @@ final class Monitor {
         }
         if on { paused.insert(id) } else { paused.remove(id) }
         UserDefaults.standard.set(paused.map(\.mac), forKey: "router.paused")
+    }
+
+    // MARK: Whole-home DNS
+
+    /// The DNS the router uses or hands out, as last read. nil until read (or on routers that can't say).
+    private(set) var routerDNS: RouterDNS?
+    private(set) var routerDNSError: String?
+    var canReadRouterDNS: Bool { capabilities.contains(.dnsRead) }
+    var canSetRouterDNS: Bool { capabilities.contains(.dnsSettings) }
+    var needsAPIKey: Bool { config.kind == .unifi && (Keychain.secret(Self.apiKeyAccount(host: config.host)) ?? "").isEmpty }
+
+    /// What the router had before Bandalf first changed it, per router, so "Restore" puts back exactly that.
+    var routerDNSBefore: RouterDNS? {
+        UserDefaults.standard.data(forKey: "router.dns.before.\(config.host)").flatMap { try? JSONDecoder().decode(RouterDNS.self, from: $0) }
+    }
+
+    func refreshRouterDNS() async {
+        guard let adapter, canReadRouterDNS else { routerDNS = nil; return }
+        do {
+            routerDNS = try await adapter.readDNS()
+            routerDNSError = nil
+        } catch {
+            routerDNSError = "\(error)"
+        }
+        await adapter.logout()
+    }
+
+    /// Point the whole home at a filtering resolver, or (nil) restore what the router had. Approval is the caller's.
+    @discardableResult
+    func setRouterDNS(_ preset: ProtectiveDNS?) async throws -> RouterDNS {
+        guard let adapter else { throw RouterError.unreachable("not connected") }
+        guard canSetRouterDNS else { throw RouterError.unsupported("Bandalf can't change this router's DNS.") }
+        let key = "router.dns.before.\(config.host)"
+        do {
+            let current = try await adapter.readDNS()
+            let target: RouterDNS
+            if let preset {
+                // Remember the original only once: switching between resolvers keeps the router's own settings.
+                if UserDefaults.standard.data(forKey: key) == nil, ProtectiveDNS.matching(current) == nil {
+                    UserDefaults.standard.set(try JSONEncoder().encode(current), forKey: key)
+                }
+                target = preset.dns
+            } else {
+                target = routerDNSBefore ?? RouterDNS(servers: [], automatic: true)
+            }
+            try await adapter.writeDNS(target)
+            let now = try await adapter.readDNS()
+            await adapter.logout()
+            if preset == nil { UserDefaults.standard.removeObject(forKey: key) }
+            routerDNS = now
+            routerDNSError = nil
+            return now
+        } catch {
+            await adapter.logout()
+            throw error
+        }
+    }
+
+    /// The router's model and firmware, for the firmware vulnerability check.
+    func routerFirmware() async throws -> FirmwareIdentity {
+        guard let adapter else { throw RouterError.unreachable("not connected") }
+        defer { Task { await adapter.logout() } }
+        let i = try await adapter.deviceInfo()
+        return FirmwareIdentity(vendor: i.vendor, model: i.model, firmware: i.firmware, cpeBases: i.cpeBases, cpeVersion: i.cpeVersion)
+    }
+
+    func setRouterAPIKey(_ key: String) {
+        let account = Self.apiKeyAccount(host: config.host)
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { Keychain.deleteSecret(account) } else { _ = Keychain.setSecret(trimmed, for: account) }
     }
 
     func rebootRouter() async throws {
@@ -318,7 +397,7 @@ final class Monitor {
         }
         lastDiscovery = .now
         Self.saveProfiles(profiles)
-        refreshViews()
+        await refreshViews()
     }
 
     /// The person's name for it, else its own hostname, else what discovery learned ("Samsung phone",
@@ -349,18 +428,38 @@ final class Monitor {
         if let data = try? JSONEncoder().encode(byMAC) { try? data.write(to: profilesURL, options: .atomic) }
     }
 
-    private func refreshViews() {
-        guard let devices = try? store.devices(),
-              let today = try? store.usageByDevice(in: todayPeriod),
-              let cycle = try? store.usageByDevice(in: cyclePeriod) else { return }
-        rows = devices.map { d in
+    /// Rebuilds `rows` and the totals. The three queries run off the main actor on copies of their inputs; the
+    /// newest request wins, so a slow load never overwrites a newer one. Awaiting it means `rows` is current.
+    private func refreshViews() async {
+        viewsGeneration += 1
+        let generation = viewsGeneration
+        let store = store, todayPeriod = todayPeriod, cyclePeriod = cyclePeriod
+        let loaded = await Task.detached(priority: .userInitiated) { () -> ViewData? in
+            guard let devices = try? store.devices(),
+                  let today = try? store.usageByDevice(in: todayPeriod),
+                  let cycle = try? store.usageByDevice(in: cyclePeriod) else { return nil }
+            return ViewData(devices: devices, today: today, cycle: cycle)
+        }.value
+        guard let loaded, generation == viewsGeneration else { return }
+        rows = loaded.devices.map { d in
             Row(id: d.id, name: Self.name(for: d, profile: profiles[d.id]), ipv4: d.ipv4, isWired: d.isWired, isMeasured: d.isMeasured,
-                isOnline: onlineIDs.contains(d.id), today: today[d.id] ?? .zero, cycle: cycle[d.id] ?? .zero,
+                isOnline: onlineIDs.contains(d.id), today: loaded.today[d.id] ?? .zero, cycle: loaded.cycle[d.id] ?? .zero,
                 profile: profiles[d.id], hostname: d.hostname)
         }
         .sorted { ($0.today.total, $0.cycle.total, $0.name) > ($1.today.total, $1.cycle.total, $1.name) }
-        todayTotal = today.values.reduce(.zero, +)
-        cycleTotal = cycle.values.reduce(.zero, +)
+        todayTotal = loaded.today.values.reduce(.zero, +)
+        cycleTotal = loaded.cycle.values.reduce(.zero, +)
+    }
+
+    /// For callers that don't need to wait.
+    private func scheduleRefreshViews() { Task { await refreshViews() } }
+
+    @ObservationIgnored private var viewsGeneration = 0
+
+    private nonisolated struct ViewData: Sendable {
+        let devices: [DeviceRecordSummary]
+        let today: [DeviceID: ByteCounters]
+        let cycle: [DeviceID: ByteCounters]
     }
 }
 

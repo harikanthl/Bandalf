@@ -10,7 +10,7 @@ import Foundation
 /// - Reboot: `POST /system/reboot`.
 public actor MikroTikAdapter: RouterAdapter {
     public nonisolated let displayName = "MikroTik"
-    public nonisolated let capabilities: RouterCapabilities = [.listClients, .perDeviceBytes, .reboot]
+    public nonisolated let capabilities: RouterCapabilities = [.listClients, .perDeviceBytes, .reboot, .dnsRead, .dnsSettings]
 
     private let base: URL
     private let c: RouterConnection
@@ -34,6 +34,31 @@ public actor MikroTikAdapter: RouterAdapter {
         var r = try await request("system/reboot")
         r.httpMethod = "POST"
         r.httpBody = Data("{}".utf8)
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        _ = try await http.send(r)
+    }
+
+    /// `/system/resource`: board name and RouterOS version ("7.15.3 (stable)").
+    public func deviceInfo() async throws -> RouterDeviceInfo {
+        let o = try await http.json(try await request("system/resource")) as? [String: Any] ?? [:]
+        guard let raw = J.string(o["version"]) else { throw RouterError.malformedResponse("system resource: no version") }
+        let version = String(raw.split(separator: " ").first ?? Substring(raw))
+        return RouterDeviceInfo(vendor: "MikroTik", model: J.string(o["board-name"]) ?? "RouterOS device", firmware: raw,
+                                cpeBases: ["cpe:2.3:o:mikrotik:routeros"], cpeVersion: version)
+    }
+
+    /// `/ip/dns`: static `servers` take precedence over the provider's `dynamic-servers`; none = the provider's.
+    public func readDNS() async throws -> RouterDNS {
+        let o = try await http.json(try await request("ip/dns")) as? [String: Any] ?? [:]
+        let servers = (J.string(o["servers"]) ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return RouterDNS(servers: servers, automatic: servers.isEmpty)
+    }
+
+    public func writeDNS(_ dns: RouterDNS) async throws {
+        if let p = dns.problems.first { throw RouterError.unsupported(p) }
+        var r = try await request("ip/dns/set")
+        r.httpMethod = "POST"
+        r.httpBody = try JSONSerialization.data(withJSONObject: ["servers": dns.automatic ? "" : dns.servers.joined(separator: ",")])
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         _ = try await http.send(r)
     }

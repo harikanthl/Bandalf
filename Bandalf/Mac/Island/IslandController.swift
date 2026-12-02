@@ -23,6 +23,8 @@ final class IslandModel {
         case compact
         case expanded
         case alert(AlertCenter.Shown)
+        /// An assistant's request waiting for Allow or Don't Allow: stays out until it's answered or expires.
+        case approval
     }
 
     var mode: Mode = .compact
@@ -40,12 +42,14 @@ final class IslandModel {
     }
     static let expandedSize = CGSize(width: 540, height: 236)
     static let alertSize = CGSize(width: 440, height: 112)
+    static let approvalSize = CGSize(width: 500, height: 196)
 
     var size: CGSize {
         switch mode {
         case .compact: compactSize
         case .expanded: Self.expandedSize
         case .alert: Self.alertSize
+        case .approval: Self.approvalSize
         }
     }
 
@@ -71,17 +75,20 @@ final class IslandController {
     private let monitor: Monitor
     private let security: SecurityCenter
     private let alerts: AlertCenter
+    private let approvals: AgentApprovals
     private var panel: NSPanel?
     private var tracker: Timer?
     private var leftAt: Date?
     private var alertTask: Task<Void, Never>?
     private var screenObserver: NSObjectProtocol?
 
-    init(monitor: Monitor, security: SecurityCenter, alerts: AlertCenter) {
+    init(monitor: Monitor, security: SecurityCenter, alerts: AlertCenter, approvals: AgentApprovals) {
         self.monitor = monitor
         self.security = security
         self.alerts = alerts
+        self.approvals = approvals
         alerts.onPost = { [weak self] shown in self?.pop(shown) }
+        approvals.elsewhere = { [weak self] pending in self?.showApprovals(pending) ?? false }
         screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                                 object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.place() }
@@ -112,6 +119,7 @@ final class IslandController {
             let root = IslandView(model: model, open: { [weak self] in self?.openApp() }, dismiss: { [weak self] in self?.collapse() })
                 .environment(monitor)
                 .environment(security)
+                .environment(approvals)
             panel.contentView = NSHostingView(rootView: root)
             self.panel = panel
         }
@@ -124,6 +132,9 @@ final class IslandController {
         tracker?.invalidate()
         tracker = nil
         panel?.orderOut(nil)
+        // A request waiting in the island moves to the approvals window.
+        if model.mode == .approval { model.mode = .compact }
+        approvals.reshow()
     }
 
     /// The notched built-in screen if there is one, else the primary display (the first screen, the one with the
@@ -180,6 +191,9 @@ final class IslandController {
             } else {
                 leftAt = .now
             }
+        case .approval:
+            // Waits for an answer: only the buttons (or the request expiring) put it away.
+            break
         case .alert:
             // Reading it: don't pull it away. Once the pointer leaves, it goes after a short beat.
             if over {
@@ -202,9 +216,25 @@ final class IslandController {
     // MARK: - Events
 
     private func pop(_ shown: AlertCenter.Shown) {
-        guard panel?.isVisible == true else { return }
+        guard panel?.isVisible == true, model.mode != .approval else { return }
         set(.alert(shown))
         scheduleCollapse(after: .seconds(7))
+    }
+
+    /// Takes assistant requests while the island is on screen; otherwise the approvals window shows them.
+    private func showApprovals(_ pending: Bool) -> Bool {
+        guard let panel, panel.isVisible else { return false }
+        if pending {
+            alertTask?.cancel()
+            alertTask = nil
+            if model.mode != .approval {
+                set(.approval)
+                NSApp.requestUserAttention(.criticalRequest)
+            }
+        } else if model.mode == .approval {
+            set(.compact)
+        }
+        return true
     }
 
     private func scheduleCollapse(after delay: Duration) {

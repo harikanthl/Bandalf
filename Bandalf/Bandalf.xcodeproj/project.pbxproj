@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A4CA834D997D07A1153802D7 /* SentinelCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD0444B44F873B385FD30DCB /* SentinelCard.swift */; };
+		CB089CC5C71308BDD2AC35CE /* RouterDNSCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = B48D986E991C96731F18DD4B /* RouterDNSCard.swift */; };
 		8EBD1350C7AD7C6E08ED4512 /* RecipesCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3328FE06F97039D5BB39A2DF /* RecipesCard.swift */; };
 		9F839B41A38EB831D9D1E47C /* HealthPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B18FB155DC4A56E8A18E2E28 /* HealthPage.swift */; };
 		D925265E3B8EBFB0CC840CFC /* HealthCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 942DF92D1BFE3F4A7BDA28B3 /* HealthCenter.swift */; };
@@ -56,6 +58,8 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		DD0444B44F873B385FD30DCB /* SentinelCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SentinelCard.swift; sourceTree = "<group>"; };
+		B48D986E991C96731F18DD4B /* RouterDNSCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouterDNSCard.swift; sourceTree = "<group>"; };
 		3328FE06F97039D5BB39A2DF /* RecipesCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecipesCard.swift; sourceTree = "<group>"; };
 		B18FB155DC4A56E8A18E2E28 /* HealthPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthPage.swift; sourceTree = "<group>"; };
 		942DF92D1BFE3F4A7BDA28B3 /* HealthCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthCenter.swift; sourceTree = "<group>"; };
@@ -210,6 +214,8 @@
 			isa = PBXGroup;
 			children = (
 				5294BA25A5C7106513D3C868 /* AssistantsSettings.swift */,
+				DD0444B44F873B385FD30DCB /* SentinelCard.swift */,
+				B48D986E991C96731F18DD4B /* RouterDNSCard.swift */,
 				66744998AE60E829075B3B63 /* ChatPage.swift */,
 				3328FE06F97039D5BB39A2DF /* RecipesCard.swift */,
 				B18FB155DC4A56E8A18E2E28 /* HealthPage.swift */,
@@ -367,6 +373,8 @@
 				F087B7CFBA065560F94A15EC /* AIProviders.swift in Sources */,
 				0DB0D9EA0D7580F1C11CE8DA /* AlertCenter.swift in Sources */,
 				8B26883B5193541B275A4382 /* AssistantsSettings.swift in Sources */,
+				A4CA834D997D07A1153802D7 /* SentinelCard.swift in Sources */,
+				CB089CC5C71308BDD2AC35CE /* RouterDNSCard.swift in Sources */,
 				5CEB3FD0FBB4EBE3CFE410F1 /* ChatPage.swift in Sources */,
 				8EBD1350C7AD7C6E08ED4512 /* RecipesCard.swift in Sources */,
 				9F839B41A38EB831D9D1E47C /* HealthPage.swift in Sources */,

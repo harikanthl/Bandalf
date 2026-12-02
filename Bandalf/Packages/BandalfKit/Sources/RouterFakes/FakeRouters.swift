@@ -25,6 +25,19 @@ public final class FakeOpenWrt: Sendable {
         public var destroyed = 0
         public var rebooted = 0
         public var nlbwInstalled = true
+        /// UCI `network.wan`, staged and committed; reloads of netifd.
+        public var staged: [String: StringOrList] = [:]
+        public var committedValues: [String: StringOrList] = [:]
+        public var reloads = 0
+        public var committed: [String: Any] { committedValues.mapValues { $0.json } }
+    }
+
+    public enum StringOrList: Sendable, Equatable {
+        case string(String), list([String])
+        var json: Any { switch self { case .string(let s): s; case .list(let l): l } }
+        init?(_ v: Any) {
+            if let s = v as? String { self = .string(s) } else if let l = v as? [String] { self = .list(l) } else { return nil }
+        }
     }
     public let state = FakeState(State())
 
@@ -62,6 +75,36 @@ public final class FakeOpenWrt: Sendable {
         case ("system", "reboot"):
             state.with { $0.rebooted += 1 }
             return result(0)
+        case ("uci", "get"):
+            guard args["config"] as? String == "network", args["section"] as? String == "wan" else { return result(4) }
+            return result(0, ["values": state.value.committed.merging([".type": "interface", "proto": "dhcp", "device": "wan"]) { a, _ in a }])
+        case ("uci", "set"):
+            guard args["config"] as? String == "network", args["section"] as? String == "wan",
+                  let values = args["values"] as? [String: Any] else { return result(2) }
+            state.with { s in
+                if s.staged.isEmpty { s.staged = s.committedValues }
+                for (k, v) in values { if let v = StringOrList(v) { s.staged[k] = v } }
+            }
+            return result(0)
+        case ("uci", "delete"):
+            guard args["config"] as? String == "network", args["section"] as? String == "wan" else { return result(2) }
+            let options = (args["options"] as? [String]) ?? [(args["option"] as? String)].compactMap { $0 }
+            state.with { s in
+                if s.staged.isEmpty { s.staged = s.committedValues }
+                for o in options { s.staged.removeValue(forKey: o) }
+                if s.staged.isEmpty { s.staged = ["__empty": .string("")] }
+            }
+            return result(0)
+        case ("uci", "commit"):
+            guard args["config"] as? String == "network" else { return result(2) }
+            state.with { s in
+                if !s.staged.isEmpty { s.committedValues = s.staged.filter { $0.key != "__empty" } }
+                s.staged = [:]
+            }
+            return result(0)
+        case ("network", "reload"):
+            state.with { $0.reloads += 1 }
+            return result(0)
         default:
             return result(3)  // method not found
         }
@@ -81,10 +124,72 @@ public final class FakeUniFi: Sendable {
         public var loggedOut = 0
         public var rotateCSRF = false
         public var commands: [String] = []
+        /// Integration API: the key it accepts, the gateway network's DHCP DNS override, and every PUT body.
+        public var apiKey = "integration-key-1"
+        public var dnsOverride: [String]? = nil
+        public var putBodies: [Data] = []
+        public var puts: [[String: Any]] { putBodies.map { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] ?? [:] } }
+    }
+
+    static let site = "88f7af54-98f8-306a-a1c7-c9349722b1f6", lan = "2a1b4c3d-0000-4000-8000-00000000000a",
+               guest = "2a1b4c3d-0000-4000-8000-00000000000b", cams = "2a1b4c3d-0000-4000-8000-00000000000c"
+
+    private func network(_ s: State) -> [String: Any] {
+        var dhcp: [String: Any] = ["mode": "SERVER", "ipAddressRange": ["start": "192.0.2.100", "stop": "192.0.2.200"],
+                                   "leaseTimeSeconds": 86400, "pingConflictDetectionEnabled": true]
+        if let d = s.dnsOverride { dhcp["dnsServerIpAddressesOverride"] = d }
+        return ["id": Self.lan, "default": true, "management": "GATEWAY", "name": "Default", "enabled": true, "vlanId": 1,
+                "metadata": ["origin": "USER_DEFINED"], "internetAccessEnabled": true, "isolationEnabled": false, "mdnsForwardingEnabled": true,
+                "ipv4Configuration": ["autoScaleEnabled": false, "hostIpAddress": "192.0.2.1", "prefixLength": 24, "dhcpConfiguration": dhcp]]
+    }
+
+    /// The official Integration API (`/proxy/network/integration/v1`, `X-API-KEY`), as UniFi Network 10.1.84 documents it.
+    private func integration(_ r: FakeRequest) -> FakeResponse {
+        guard r.header("x-api-key") == state.value.apiKey else { return .json(["statusCode": 401, "statusName": "UNAUTHORIZED"], status: 401) }
+        let p = String(r.path.dropFirst("/proxy/network/integration/v1".count))
+        switch (r.method, p) {
+        case ("GET", "/sites"):
+            return .json(["offset": 0, "limit": 200, "count": 1, "totalCount": 1,
+                          "data": [["id": Self.site, "internalReference": "default", "name": "Default"]]])
+        case ("GET", "/sites/\(Self.site)/networks"):
+            return .json(["offset": 0, "limit": 200, "count": 3, "totalCount": 3, "data": [
+                ["id": Self.lan, "management": "GATEWAY", "name": "Default", "enabled": true, "vlanId": 1, "default": true],
+                ["id": Self.guest, "management": "GATEWAY", "name": "Guests", "enabled": true, "vlanId": 20, "default": false],
+                ["id": Self.cams, "management": "SWITCH", "name": "Cameras", "enabled": true, "vlanId": 30, "default": false],
+            ]])
+        case ("GET", "/sites/\(Self.site)/networks/\(Self.lan)"):
+            return .json(network(state.value))
+        case ("GET", "/sites/\(Self.site)/networks/\(Self.guest)"):
+            // A relay network: its DHCP isn't the gateway's to point anywhere.
+            return .json(["id": Self.guest, "default": false, "management": "GATEWAY", "name": "Guests", "enabled": true, "vlanId": 20,
+                          "ipv4Configuration": ["autoScaleEnabled": false, "hostIpAddress": "192.0.2.129", "prefixLength": 25,
+                                                "dhcpConfiguration": ["mode": "RELAY", "dhcpServerIpAddresses": ["192.0.2.250"]]]])
+        case ("PUT", "/sites/\(Self.site)/networks/\(Self.lan)"):
+            guard let body = r.json as? [String: Any] else { return .json(["statusCode": 400], status: 400) }
+            state.with { $0.putBodies.append(r.body) }
+            // Read-only fields and missing required ones are refused, as the API's schema requires.
+            for readOnly in ["id", "default", "metadata"] where body[readOnly] != nil {
+                return .json(["statusCode": 400, "message": "unknown field \(readOnly)"], status: 400)
+            }
+            for required in ["management", "name", "enabled", "vlanId"] where body[required] == nil {
+                return .json(["statusCode": 400, "message": "\(required) is required"], status: 400)
+            }
+            let dhcp = ((body["ipv4Configuration"] as? [String: Any])?["dhcpConfiguration"] as? [String: Any]) ?? [:]
+            for required in ["mode", "ipAddressRange", "leaseTimeSeconds", "pingConflictDetectionEnabled"] where dhcp[required] == nil {
+                return .json(["statusCode": 400, "message": "dhcpConfiguration.\(required) is required"], status: 400)
+            }
+            let dns = dhcp["dnsServerIpAddressesOverride"] as? [String]
+            if let dns, dns.isEmpty || dns.count > 4 { return .json(["statusCode": 400, "message": "1 to 4 DNS servers"], status: 400) }
+            state.with { $0.dnsOverride = dns }
+            return .json(network(state.value))
+        default:
+            return .notFound
+        }
     }
     public let state = FakeState(State())
 
     public func handle(_ r: FakeRequest) -> FakeResponse {
+        if r.path.hasPrefix("/proxy/network/integration/v1/") { return integration(r) }
         if r.method == "POST", r.path == "/api/auth/login" {
             state.with { $0.logins += 1 }
             let j = r.json as? [String: Any]
@@ -132,6 +237,8 @@ public final class FakeMikroTik: Sendable {
     public init() {}
     public struct State: Sendable {
         public var kidControl = true
+        public var dnsServers = ""
+        public var dnsSets: [String] = []
         public var rebooted = 0
         public var unauthorized = 0
     }
@@ -152,6 +259,12 @@ public final class FakeMikroTik: Sendable {
             return .json([["mac-address": Fake.macA, "name": "phone", "bytes-down": "123456", "bytes-up": "789"]])
         case ("POST", "/rest/system/reboot"):
             state.with { $0.rebooted += 1 }
+            return .json([])
+        case ("GET", "/rest/ip/dns"):
+            return .json(["servers": state.value.dnsServers, "dynamic-servers": "198.51.100.53", "allow-remote-requests": "true", "cache-size": "2048KiB"])
+        case ("POST", "/rest/ip/dns/set"):
+            guard let servers = (r.json as? [String: Any])?["servers"] as? String else { return .json(["error": 400, "message": "Bad Request"], status: 400) }
+            state.with { $0.dnsServers = servers; $0.dnsSets.append(servers) }
             return .json([])
         default:
             return .notFound
@@ -192,6 +305,7 @@ public final class FakeFritz: Sendable {
         case "X_AVM-DE_GetHostListPath": values = ["NewX_AVM-DE_HostListPath": "/devicehostlist.lua?sid=\(Fake.token())"]
         case "GetAddonInfos": values = ["NewX_AVM_DE_TotalBytesSent64": "1234567", "NewX_AVM_DE_TotalBytesReceived64": "98765432"]
         case "DisallowWANAccessByIP", "Reboot": values = [:]
+        case "X_GetDNSServers": values = ["NewDNSServers": "198.51.100.53, 198.51.100.54"]
         default: return .text("", status: 500)
         }
         let out = values.map { "<\($0.key)>\($0.value)</\($0.key)>" }.joined()
@@ -428,4 +542,57 @@ public final class FakeHiddenRouter: Sendable {
     factory:function(){return q("/system/factory_reset",{method:"POST"})}
     };})();
     """#
+}
+
+// MARK: - AdGuard Home (the Sentinel), API v1.0
+
+public final class FakeAdGuardHome: Sendable {
+    public struct State: Sendable {
+        public var protection = true
+        public var statsWindowHours = 24
+        public var requests: [String] = []
+    }
+    public let state = FakeState(State())
+    public static let user = "bandalf", password = "sentinel-pw"
+    public init() {}
+
+    public func handle(_ r: FakeRequest) -> FakeResponse {
+        state.with { $0.requests.append("\(r.method) \(r.path)\(r.query.isEmpty ? "" : "?" + r.query)") }
+        guard r.header("authorization") == "Basic " + Data("\(Self.user):\(Self.password)".utf8).base64EncodedString() else {
+            return .text("Unauthorized", status: 401)
+        }
+        guard r.method == "GET" else { return .text("method not allowed", status: 405) }
+        switch r.path {
+        case "/control/status":
+            return .json(["dns_addresses": ["192.0.2.53"], "dns_port": 53, "http_port": 80, "protection_enabled": state.value.protection,
+                          "protection_disabled_duration": 0, "dhcp_available": false, "running": true, "version": "v1.0.0", "language": "en",
+                          "start_time": 1_796_000_000_000])
+        case "/control/stats":
+            // `recent` must be whole hours within the statistics interval, as the real API checks.
+            if let recent = r.query.split(separator: "&").first(where: { $0.hasPrefix("recent=") }).flatMap({ Int($0.dropFirst(7)) }),
+               recent % 3_600_000 != 0 || recent > state.value.statsWindowHours * 3_600_000 {
+                return .text("invalid recent", status: 400)
+            }
+            return .json(["time_units": "hours", "num_dns_queries": 48_210, "num_blocked_filtering": 6_034, "num_replaced_safebrowsing": 7,
+                          "num_replaced_safesearch": 0, "num_replaced_parental": 0, "avg_processing_time": 0.012,
+                          "top_queried_domains": [["api.example.com": 4_000]], "top_clients": [["192.0.2.20": 20_000]],
+                          "top_blocked_domains": [["ads.example.net": 2_100], ["telemetry.example.org": 900]],
+                          "dns_queries": [], "blocked_filtering": [], "replaced_safebrowsing": [], "replaced_parental": []])
+        case "/control/querylog":
+            let safe = r.query.contains("reason=FilteredSafeBrowsing")
+            let items: [[String: Any]] = [
+                ["client": "192.0.2.20", "question": ["name": "login-verify.example.", "type": "A", "class": "IN"], "reason": "FilteredSafeBrowsing",
+                 "time": "2026-12-02T09:15:00.123456+05:30", "status": "NOERROR", "elapsedMs": "1.2", "cached": false, "upstream": ""],
+                ["client": "192.0.2.20", "question": ["name": "dropper.example.", "type": "A", "class": "IN"], "reason": "FilteredSafeBrowsing",
+                 "time": "2026-12-02T10:01:00+05:30", "status": "NOERROR", "elapsedMs": "0.9", "cached": false, "upstream": ""],
+                ["client": "192.0.2.21", "question": ["name": "phish.example.", "type": "AAAA", "class": "IN"], "reason": "FilteredSafeBrowsing",
+                 "time": "2026-12-02T08:00:00+05:30", "status": "NOERROR", "elapsedMs": "0.5", "cached": false, "upstream": ""],
+                ["client": "192.0.2.22", "question": ["name": "ads.example.net.", "type": "A", "class": "IN"], "reason": "FilteredBlackList",
+                 "time": "2026-12-02T08:00:00+05:30", "status": "NOERROR", "elapsedMs": "0.5", "cached": false, "upstream": ""],
+            ]
+            return .json(["oldest": "2026-12-01T10:00:00+05:30", "data": safe ? items.filter { $0["reason"] as? String == "FilteredSafeBrowsing" } : items])
+        default:
+            return .notFound
+        }
+    }
 }

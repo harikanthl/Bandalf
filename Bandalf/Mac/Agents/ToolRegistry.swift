@@ -64,6 +64,8 @@ final class ToolRegistry {
     let security: SecurityCenter
     let alerts: AlertCenter
     let approvals = AgentApprovals()
+    /// Every call, who made it and what the person answered, sealed in a hash chain (AuditChain).
+    let audit = AuditChain(url: URL.applicationSupportDirectory.appending(path: "Bandalf/agent-log.jsonl"))
     /// Set once the digest exists (it's built after the chat, which needs this registry).
     weak var digest: DigestCenter?
     weak var health: HealthCenter?
@@ -88,13 +90,25 @@ final class ToolRegistry {
     func add(_ more: [AgentTool]) { tools += more.filter { t in !tools.contains { $0.name == t.name } } }
 
     func call(_ name: String, _ arguments: [String: Any], client: String = "assistant") async -> ToolResult {
+        var approval = AuditEntry.Approval.notNeeded
+        let result = await run(name, arguments, client: client, approval: &approval)
+        // Reads the app's own chat makes are routine; everything from outside, and every change, is recorded.
+        if Self.fromOutside || !(tool(named: name)?.readOnly ?? false) {
+            audit.append(client: client, tool: name, outside: Self.fromOutside, approval: approval, ok: result.ok, arguments: arguments)
+        }
+        return result
+    }
+
+    private func run(_ name: String, _ arguments: [String: Any], client: String, approval: inout AuditEntry.Approval) async -> ToolResult {
         guard let tool = tool(named: name) else {
             return ToolResult(ok: false, text: "Unknown tool: \(name). Call tools/list for the tools.")
         }
         let missing = tool.required.filter { arguments[$0] == nil }
         if !missing.isEmpty { return ToolResult(ok: false, text: "\(name) needs \(missing.joined(separator: ", ")).") }
         if Self.fromOutside, tool.confirm {
-            guard await approvals.ask(tool: tool, args: arguments, client: client) else {
+            let allowed = await approvals.ask(tool: tool, args: arguments, client: client)
+            approval = allowed ? .allowed : .refused
+            guard allowed else {
                 return ToolResult(ok: false, text: "The person didn't allow \(tool.name) in Bandalf (they're asked on their Mac, and no answer in 2 minutes counts as no). Don't retry on your own; ask them what they'd like.")
             }
         }

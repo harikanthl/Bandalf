@@ -6,6 +6,7 @@ import SwiftUI
 /// Connection health: up or down (and whose side), speed over time, outages, apps on this Mac, DNS protection.
 struct HealthPage: View {
     @Environment(HealthCenter.self) private var health
+    @Environment(Monitor.self) private var monitor
     @State private var speedError: String?
     @State private var dnsMessage: String?
 
@@ -22,6 +23,7 @@ struct HealthPage: View {
                     appsCard
                     dnsCard
                 }
+                if monitor.canReadRouterDNS { RouterDNSCard() }
             }
             .padding(28)
         }
@@ -175,7 +177,7 @@ struct HealthPage: View {
                 }
                 .buttonStyle(ChipButtonStyle(prominent: !health.dnsProtected))
             }
-            Text("Quad9 is a non-profit, privacy-respecting resolver. For the whole home, set it in your router's DNS settings.")
+            Text(monitor.canReadRouterDNS ? "Quad9 is a non-profit, privacy-respecting resolver. For every device at once, use Whole-home DNS below." : "Quad9 is a non-profit, privacy-respecting resolver. For the whole home, set it in your router's DNS settings.")
                 .font(.caption2).foregroundStyle(Palette.inkFaint).fixedSize(horizontal: false, vertical: true)
             if let dnsMessage { Text(dnsMessage).font(.caption).foregroundStyle(Palette.inkMuted) }
         }

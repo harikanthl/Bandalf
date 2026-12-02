@@ -353,6 +353,8 @@ private final class HTTPConnection {
     private var malformed = false
     private var rejection: HTTPResponse?
     private var responding = false
+    /// The request being answered: cancelled if the client hangs up, so a pending approval leaves the screen as a no.
+    private var work: Task<Void, Never>?
     private static var retained: [ObjectIdentifier: HTTPConnection] = [:]
     private static let maxBody = 1 << 20
 
@@ -375,12 +377,14 @@ private final class HTTPConnection {
                 if let data { buffer.append(data) }
                 if let request = parse() {
                     responding = true
-                    Task {
+                    work = Task {
                         let response = await server?.respond(to: request) ?? .json(["error": "shutting down"], status: 503)
+                        guard !Task.isCancelled else { return }
                         connection.send(content: response.serialized, completion: .contentProcessed { _ in
                             MainActor.assumeIsolated { self.close() }
                         })
                     }
+                    watchForHangUp()
                 } else if let rejection {
                     responding = true
                     connection.send(content: rejection.serialized, completion: .contentProcessed { _ in
@@ -390,6 +394,21 @@ private final class HTTPConnection {
                     close()
                 } else {
                     receive()
+                }
+            }
+        }
+    }
+
+    /// While the answer is being worked out, the client sends nothing more; the connection ending means it left.
+    private func watchForHangUp() {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1024) { [self] _, _, isComplete, error in
+            MainActor.assumeIsolated {
+                guard Self.retained[ObjectIdentifier(self)] != nil else { return }
+                if isComplete || error != nil {
+                    work?.cancel()
+                    close()
+                } else {
+                    watchForHangUp()
                 }
             }
         }

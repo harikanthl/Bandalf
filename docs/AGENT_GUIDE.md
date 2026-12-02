@@ -24,7 +24,7 @@ A change to behaviour also needs a live check. Launch the Debug build and exerci
 |---|---|
 | Any tool | `T=$(cat ~/Library/Application\ Support/Bandalf/agent-token)` then `curl -s -H "Authorization: Bearer $T" http://127.0.0.1:7848/tools/<name> -d '{}'`. The token file exists in Debug builds only. |
 | A page | `open Bandalf.app --args -debug.section Usage` (any sidebar name), then `screencapture -x -o -l "$(swift Bandalf/scripts/window-id.swift)" out.png` and look at the picture. |
-| Network code | `swift run bandalf-probe detect <router ip>`, `discover`, `integrity <interface>`, `dhcp` (in `Bandalf/Packages/BandalfKit`). |
+| Network code | `swift run bandalf-probe detect <router ip>`, `discover`, `integrity <interface>`, `dhcp`, `certs <host[:port]>`, `firmware <cpe-base> <version>` (NVD + KEV + EPSS), `SENTINEL_PASSWORD=… sentinel <url> <user>` (in `Bandalf/Packages/BandalfKit`). |
 | Router learner | `ANTHROPIC_API_KEY=… swift run bandalf-probe learn --transcript <file>`: a real model against `FakeHiddenRouter`; exits 0 only when the saved recipe reads it, nothing changing the router was sent, and nothing the model saw holds a secret. Costs a few dollars of API use; run it when the lab, the policy or the prompt changes. |
 | Relay | `npx wrangler dev` in `relay/` with secrets in `.dev.vars`, then launch the app with `--args -debug.relayCode <code>`. |
 
@@ -59,6 +59,7 @@ Bandalf/
     bandalf-probe            developer CLI
 relay/                       Cloudflare Worker + Durable Object for cloud assistants (derived from TopRelay)
 recipes/                     community router recipes: signed index + one JSON per router
+sentinel/                    the optional Sentinel: Docker Compose for AdGuard Home (pinned by digest) and its README
 plugins/bandalf/             Claude Code plugin (MCP config, Keychain headers helper, four skills)
 research/                    planning notes from before the code. Background only; where they disagree with the
                              code or this guide, they are stale (for example they say "closed source").
@@ -133,6 +134,11 @@ These hold everywhere. Each one exists because breaking it caused a real bug or 
 | Relay | 52 tests, and one end-to-end run against `wrangler dev`. Never deployed; the real OAuth sign-in from claude.ai or ChatGPT and the outside-in scan are untested. |
 | In-app chat | Builds, request shapes tested. No real conversation yet (no API key on the development Mac). |
 | Pause, reboot, Quad9 switch | Code paths only. |
+| Whole-home DNS at the router | OpenWrt (UCI over rpcd), MikroTik (REST), UniFi (official Integration API, API key) set and restore against fakes; FRITZ!Box reads only (AVM: X_SetDNSServers unsupported). Never run on real hardware. |
+| Firmware CVEs, EPSS, certificate expiry | Live: NVD finds CVE-2023-1389 for a TP-Link AX21 on 1.1.3 with KEV and EPSS; the Jio's two HTTPS certificates read correctly. Reading the Jio's own firmware version (`getSystemInformation`) is unverified until a scan runs. |
+| Agent log, prompt-injection screening | Live: calls are logged and the chain verifies. Screening tested on fixtures. |
+| Approvals in the notch | Live: a request shows in the island and is withdrawn when the caller hangs up. |
+| Sentinel | Live: AdGuard Home v1.0.0 in Docker; Bandalf read its blocked counts and top blocked domains. Malware hits tested against a fake only (no public test domain triggers AdGuard's safe browsing). |
 | iOS app | Xcode template scaffold. |
 
 State the same distinction in your own reports: say which of your claims you ran and which you only reasoned about.
@@ -210,24 +216,24 @@ Done in December 2026: `LICENSE` (GPL-3.0 text from gnu.org), CI in `.github/wor
 
 ### C. Features
 
-**C1. Protective DNS at the router.** Add a `.dnsSettings` capability and a `setDNS(_:)` method to adapters whose API supports it (OpenWrt, MikroTik, FRITZ!Box, UniFi). Add a confirm tool and a button on the Connection page that sets a filtering resolver for the whole home and can restore the previous servers. Done when B1's fake routers show the right change and the restore.
+**C1. Protective DNS at the router.** Done: `RouterDNS`, `ProtectiveDNS` presets (Quad9, Cloudflare for Families, AdGuard DNS), `readDNS`/`writeDNS` on OpenWrt, MikroTik and UniFi (Integration API v1, needs an API key), read-only on FRITZ!Box, the `router_dns` and `set_router_dns` tools, and the Whole-home DNS card. The original settings are saved and restored.
 
-**C2. Sentinel.** The optional always-on sensor from `research/11-giant-tools.md`: a Docker Compose stack (AdGuard Home first; Suricata, Zeek and CrowdSec after) for a Raspberry Pi or any Docker host, plus an adapter in Bandalf that reads its DNS blocks and alerts into findings and the notch. Start with AdGuard Home only. Done when blocked-domain counts from a running stack appear in Bandalf.
+**C2. Sentinel.** Stage 1 done: `sentinel/compose.yaml` (AdGuard Home v1.0.0 by digest), `SentinelClient`, Settings › Sentinel, the `sentinel_status` tool, a scan step turning malware and phishing blocks into findings, and a line in the notch. Next: Suricata, Zeek and CrowdSec in the same stack, read the same way.
 
 **C3. More routers.** TP-Link Deco, Netgear, Airtel (Nokia) and Sagemcom. Follow the adapter playbook; ship a recipe where the API is undocumented.
 
-**C4. Block on Jio.** The Jio adapter cannot pause devices because that part of the router's API has not been captured. It needs the owner to perform a block in the router's web page while requests are recorded. Then add `setPaused` to the adapter.
+**C4. Block on Jio.** Waiting on the owner's capture (`docs/jio-block.har`, gitignored). The Jio adapter cannot pause devices because that part of the router's API has not been captured. It needs the owner to perform a block in the router's web page while requests are recorded. Then add `setPaused` to the adapter.
 
-**C5. Security checks still missing from the plan.** Each is its own task, by the security-check playbook:
+**C5. Security checks.** Done: router firmware CVEs (`FirmwareCVEs`: NVD CVE API 2.0 `virtualMatchString`, adapters report `deviceInfo()`), certificate expiry (`CertificateExpiry`), EPSS on CVE findings (expert mode), screening of device-supplied text (`UntrustedText`, applied in every tool, finding text, the digest and the router lab), and the hash-chained agent log (`AuditChain`, `agent_activity`, checked each scan). Former brief: Each is its own task, by the security-check playbook:
 - router firmware CVEs (model and version to CPE, NVD lookup, CISA KEV flag);
 - TLS certificate expiry on LAN services;
 - EPSS percentages on CVE findings, shown in expert mode;
 - screening of device-supplied strings for prompt injection before they reach a model;
 - a hash-chained log of agent actions and approvals.
 
-**C6. Approvals in the notch.** Show pending `AgentApprovals` requests in the island with Allow and Don't Allow, keeping the click-through guard (`buttonsReady`) and one request per client.
+**C6. Approvals in the notch.** Done: the island takes requests while it is on screen (the window otherwise), and the local server now withdraws a request when its caller hangs up. Former brief: Show pending `AgentApprovals` requests in the island with Allow and Don't Allow, keeping the click-through guard (`buttonsReady`) and one request per client.
 
-**C7. Main-actor queries.** `Monitor.refreshViews` runs three SQL queries on the main actor after every poll. Move them off with the copy-inputs pattern, keeping `rows` updates on the main actor.
+**C7. Main-actor queries.** Done: `Monitor.refreshViews` loads off the main actor, newest request wins. Former brief: `Monitor.refreshViews` runs three SQL queries on the main actor after every poll. Move them off with the copy-inputs pattern, keeping `rows` updates on the main actor.
 
 ### D. Last, in this order (owner's decision)
 

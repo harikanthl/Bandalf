@@ -127,3 +127,17 @@ import Testing
         #expect(days.allSatisfy { cal.component(.hour, from: $0.start) == 0 })
     }
 }
+
+@Suite struct FindingEPSSStorage {
+    @Test func epssSurvivesAScan() throws {
+        let s = try BandalfStore.inMemory()
+        var f = Finding(source: .nvd, rule: "firmware.CVE-2023-1389", severity: .high, title: "t", detail: "d", target: "192.0.2.1", cves: ["CVE-2023-1389"])
+        f.epss = 0.944
+        f.epssPercentile = 0.9996
+        let scan = try s.beginScan(tool: "firmware")
+        _ = try s.finishScan(scan, source: .nvd, findings: [f])
+        let stored = try #require(try s.openFindings().first)
+        #expect(stored.finding.epss == 0.944 && stored.finding.epssPercentile == 0.9996)
+    }
+}
+

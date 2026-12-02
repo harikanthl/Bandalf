@@ -11,7 +11,7 @@ import Foundation
 /// - Reboot: `system reboot`.
 public actor OpenWrtAdapter: RouterAdapter {
     public nonisolated let displayName = "OpenWrt"
-    public nonisolated let capabilities: RouterCapabilities = [.listClients, .perDeviceBytes, .reboot]
+    public nonisolated let capabilities: RouterCapabilities = [.listClients, .perDeviceBytes, .reboot, .dnsRead, .dnsSettings]
 
     private let base: URL
     private let c: RouterConnection
@@ -46,6 +46,39 @@ public actor OpenWrtAdapter: RouterAdapter {
     }
 
     public func reboot() async throws { _ = try await call("system", "reboot") }
+
+    /// `system board`: the board's model and the OpenWrt release.
+    public func deviceInfo() async throws -> RouterDeviceInfo {
+        let b = try await call("system", "board") as? [String: Any] ?? [:]
+        let release = b["release"] as? [String: Any] ?? [:]
+        guard let version = J.string(release["version"]) else { throw RouterError.malformedResponse("system board: no release version") }
+        let distro = J.string(release["distribution"]) ?? "OpenWrt"
+        return RouterDeviceInfo(vendor: distro, model: J.string(b["model"]) ?? J.string(b["board_name"]) ?? "router", firmware: version,
+                                cpeBases: distro.lowercased() == "openwrt" ? ["cpe:2.3:o:openwrt:openwrt"] : [],
+                                cpeVersion: version.lowercased().replacingOccurrences(of: "-snapshot", with: ""))
+    }
+
+    /// The WAN interface's DNS (UCI `network.wan`): dnsmasq forwards every device's lookups there. `peerdns 0` with
+    /// a `dns` list overrides the provider's; no `peerdns` (or 1) takes the provider's.
+    public func readDNS() async throws -> RouterDNS {
+        let got = try await call("uci", "get", ["config": "network", "section": "wan"])
+        let values = (got as? [String: Any])?["values"] as? [String: Any] ?? [:]
+        let servers: [String] = (values["dns"] as? [String]) ?? (values["dns"] as? String).map { $0.split(separator: " ").map(String.init) } ?? []
+        return RouterDNS(servers: servers, automatic: J.string(values["peerdns"]) != "0")
+    }
+
+    public func writeDNS(_ dns: RouterDNS) async throws {
+        if let p = dns.problems.first { throw RouterError.unsupported(p) }
+        if dns.automatic {
+            _ = try await call("uci", "delete", ["config": "network", "section": "wan", "options": ["peerdns", "dns"]])
+            if !dns.servers.isEmpty { _ = try await call("uci", "set", ["config": "network", "section": "wan", "values": ["dns": dns.servers]]) }
+        } else {
+            _ = try await call("uci", "set", ["config": "network", "section": "wan", "values": ["peerdns": "0", "dns": dns.servers]])
+        }
+        _ = try await call("uci", "commit", ["config": "network"])
+        // netifd re-reads the config and restarts only what changed (the WAN), which rewrites dnsmasq's upstreams.
+        _ = try await call("network", "reload")
+    }
 
     public func logout() async {
         if let sessionID { _ = try? await raw(sessionID, "session", "destroy", ["ubus_rpc_session": sessionID]) }

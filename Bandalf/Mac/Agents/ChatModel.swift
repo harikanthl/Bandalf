@@ -12,6 +12,7 @@
 // The loop is OperatorLLM's AgentLoop (vendored from our Operator project): send, run what the model asked for,
 // send the results back, until it answers in words or its round budget runs out.
 
+import BandalfCore
 import Foundation
 import Observation
 import Security
@@ -428,7 +429,7 @@ final class ChatModel {
     /// the plain digest is always there.
     func writeProse(points: [String]) async -> String? {
         let instruction = "Rewrite these notes about the person's home network as two or three short, friendly sentences for a morning notification. Keep every number exactly. No greeting, no markdown."
-        let notes = points.joined(separator: "\n")
+        let notes = points.map(UntrustedText.neutralize).joined(separator: "\n")
         do {
             if provider.wire == .appleOnDevice {
                 var text = ""
@@ -468,6 +469,8 @@ final class ChatModel {
         case "recent_alerts": "Reading recent alerts…"
         case "run_security_scan": "Running a security scan (a few minutes)…"
         case "rename_device": "Renaming the device…"
+        case "router_dns": "Checking the home's DNS…"
+        case "set_router_dns": "Changing the home's DNS…"
         default: "Using \(tool)…"
         }
     }
