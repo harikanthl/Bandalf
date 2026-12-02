@@ -61,6 +61,14 @@ public protocol RouterAdapter: Sendable {
     var capabilities: RouterCapabilities { get }
     /// Everything the router knows right now. Logs in (or back in) as needed.
     func snapshot() async throws -> RouterSnapshot
+    /// SHA-256 of the router's HTTPS certificate seen on the last connection (nil for plain HTTP).
+    var certificateFingerprint: String? { get }
+    /// End the admin session (some routers allow only one).
+    func logout() async
+    /// Block or allow a device's internet access (`.pauseDevice`).
+    func setPaused(_ id: DeviceID, paused: Bool) async throws
+    /// Restart the router (`.reboot`).
+    func reboot() async throws
 }
 
 public enum RouterError: Error, Sendable, Equatable, CustomStringConvertible {
@@ -70,6 +78,7 @@ public enum RouterError: Error, Sendable, Equatable, CustomStringConvertible {
     case sessionExpired(code: String)
     case rpc(code: String, message: String)
     case malformedResponse(String)
+    case unsupported(String)
 
     public var description: String {
         switch self {
@@ -79,6 +88,7 @@ public enum RouterError: Error, Sendable, Equatable, CustomStringConvertible {
         case .sessionExpired(let code): "The router session expired (\(code))."
         case .rpc(let code, let message): "Router error \(code): \(message)"
         case .malformedResponse(let why): "Unexpected router response: \(why)"
+        case .unsupported(let why): why
         }
     }
 }

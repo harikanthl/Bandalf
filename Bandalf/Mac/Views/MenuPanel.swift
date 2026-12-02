@@ -332,7 +332,7 @@ private struct StatusBar: View {
         switch monitor.phase {
         case .live:
             if let last = monitor.lastUpdate {
-                Text("Jio AirFiber · updated \(last, style: .relative) ago")
+                Text("\(monitor.routerName) · updated \(last, style: .relative) ago")
             } else {
                 Text("Jio AirFiber · live")
             }

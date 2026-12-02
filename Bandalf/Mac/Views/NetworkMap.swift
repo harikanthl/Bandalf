@@ -227,7 +227,7 @@ struct Graph {
         let totalDown = monitor.liveRates.values.reduce(0) { $0 + $1.down }
         let totalUp = monitor.liveRates.values.reduce(0) { $0 + $1.up }
 
-        nodes.append(Node(id: NetworkMapPage.internetID, kind: .internet, name: "Internet", subtitle: "Jio AirFiber",
+        nodes.append(Node(id: NetworkMapPage.internetID, kind: .internet, name: "Internet", subtitle: monitor.routerName,
                           glyph: nil, isOnline: monitor.phase == .live, isMeasured: true, size: 58, down: totalDown, up: totalUp,
                           today: monitor.todayTotal.total, findings: []))
         let routerFindings = byTarget(monitor.config.host)

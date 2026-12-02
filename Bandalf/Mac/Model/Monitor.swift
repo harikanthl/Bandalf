@@ -50,14 +50,25 @@ final class Monitor {
 
     let store: BandalfStore
     let alerts: AlertCenter
-    private var adapter: JioAirFiberAdapter?
+    private var adapter: (any RouterAdapter)?
+    /// What the connected router can do (the UI hides the rest).
+    private(set) var capabilities: RouterCapabilities = []
+    /// Devices whose internet Bandalf paused (so the button can say "Resume").
+    private(set) var paused: Set<DeviceID> = Set((UserDefaults.standard.stringArray(forKey: "router.paused") ?? []).compactMap(DeviceID.init(mac:)))
     private var pollTask: Task<Void, Never>?
 
     /// Devices the person has said are theirs. The first time Bandalf sees the network, everything already on it is
     /// trusted (it was there before Bandalf); devices that join later stay untrusted until the person taps Trust.
     private(set) var trusted: Set<DeviceID> = []
     private var trustBaselineDone = UserDefaults.standard.bool(forKey: "trust.baselineDone")
-    var untrusted: [Row] { rows.filter { !trusted.contains($0.id) } }
+    var untrusted: [Row] { rows.filter { !trusted.contains($0.id) && $0.id != .wholeHome } }
+    /// When Bandalf first learned the network. Devices seen before then aren't "new", whatever their first-seen date.
+    var baselineAt: Date {
+        if let saved = UserDefaults.standard.object(forKey: "trust.baselineAt") as? Date { return saved }
+        let now = Date.now
+        UserDefaults.standard.set(now, forKey: "trust.baselineAt")
+        return now
+    }
 
     func trust(_ id: DeviceID) {
         trusted.insert(id)
@@ -94,7 +105,8 @@ final class Monitor {
     // MARK: Lifecycle
 
     func completeSetup(_ newConfig: RouterConfig, password: String) {
-        Keychain.setRouterPassword(password, host: newConfig.host, username: newConfig.username)
+        if !password.isEmpty { Keychain.setRouterPassword(password, host: newConfig.host, username: newConfig.username) }
+        if newConfig.kind == .upnp { UserDefaults.standard.set(true, forKey: "routerConfig.upnpConfirmed") }
         newConfig.save()
         config = newConfig
         start()
@@ -116,13 +128,8 @@ final class Monitor {
 
     private func start() {
         pollTask?.cancel()
-        let host = config.host, user = config.username
-        adapter = JioAirFiberAdapter(host: host, username: user, pinnedFingerprint: config.pinnedFingerprint) {
-            guard let pw = Keychain.routerPassword(host: host, username: user) else {
-                throw RouterError.badCredentials(code: "NO_PASSWORD", message: "No saved password")
-            }
-            return pw
-        }
+        adapter = Self.makeAdapter(config)
+        capabilities = adapter?.capabilities ?? []
         phase = .connecting
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -158,6 +165,7 @@ final class Monitor {
                 saveTrusted()
                 trustBaselineDone = true
                 UserDefaults.standard.set(true, forKey: "trust.baselineDone")
+                UserDefaults.standard.set(Date.now, forKey: "trust.baselineAt")
             }
 
             watchForImpostors()
@@ -188,6 +196,9 @@ final class Monitor {
     var cyclePeriod: DateInterval { config.cycle.period(containing: .now) }
     var todayPeriod: DateInterval { Calendar.current.dateInterval(of: .day, for: .now)! }
     var forecast: Forecast { Forecast(cycle: config.cycle, used: cycleTotal.total, now: .now) }
+    /// "Jio AirFiber", "OpenWrt", or the learned recipe's name.
+    var routerName: String { config.kind == .recipe ? (config.recipeName ?? "Learned router") : (adapter?.displayName ?? config.kind.displayName) }
+
     var hasUnmeasuredDevices: Bool { rows.contains { !$0.isMeasured } }
 
     /// Chart data (household, or one device). Runs a small SQL aggregate; call from `.task`, not from `body`.
@@ -202,6 +213,43 @@ final class Monitor {
         let labels = Dictionary(rows.compactMap { r in r.ipv4.map { ($0, r.name) } }, uniquingKeysWith: { a, _ in a })
         let v6 = rows.map { (name: $0.name, ipv6: ipv6ByDevice[$0.id] ?? []) }
         return .init(hosts: hosts.sorted(), labels: labels, ipv6: v6, routerHost: config.host, routerUser: config.username)
+    }
+
+    /// The adapter for a config: built-in families, a learned recipe, or UPnP. For routers that don't list devices,
+    /// the Mac's own ARP table supplies them.
+    static func makeAdapter(_ config: RouterConfig, pinned: String? = nil) -> any RouterAdapter {
+        let host = config.host, user = config.username, kind = config.kind
+        let connection = RouterConnection(
+            kind: kind, host: host, username: user, pinnedFingerprint: pinned ?? config.pinnedFingerprint,
+            password: {
+                guard kind.needsPassword else { return "" }
+                guard let pw = Keychain.routerPassword(host: host, username: user) else {
+                    throw RouterError.badCredentials(code: "NO_PASSWORD", message: "No saved password")
+                }
+                return pw
+            },
+            lanClients: {
+                NetworkIntegrity.readARP().compactMap { ip, mac in
+                    guard ip != host, let id = DeviceID(mac: mac), !mac.hasPrefix("ff:ff"), !ip.hasPrefix("224."), !ip.hasPrefix("239.") else { return nil }
+                    return ClientSnapshot(id: id, ipv4: ip)
+                }
+            },
+            recipe: config.recipeName.flatMap(RecipeStore.load))
+        return RouterFactory.make(connection)
+    }
+
+    /// Pause or resume a device's internet through the router (approval is the caller's job).
+    func setPaused(_ id: DeviceID, paused on: Bool) async throws {
+        guard let adapter else { throw RouterError.unreachable("not connected") }
+        try await adapter.setPaused(id, paused: on)
+        await adapter.logout()
+        if on { paused.insert(id) } else { paused.remove(id) }
+        UserDefaults.standard.set(paused.map(\.mac), forKey: "router.paused")
+    }
+
+    func rebootRouter() async throws {
+        guard let adapter else { throw RouterError.unreachable("not connected") }
+        try await adapter.reboot()
     }
 
     /// Something on the LAN claiming the router's hardware address is the classic man-in-the-middle setup. Checked
@@ -226,7 +274,7 @@ final class Monitor {
         guard !isDiscovering else { return }
         isDiscovering = true
         defer { isDiscovering = false }
-        let devices = rows.map { LANScan.Device(id: $0.id, hostname: $0.hostname, ipv4: $0.ipv4, isWired: $0.isWired) }
+        let devices = rows.filter { $0.id != .wholeHome }.map { LANScan.Device(id: $0.id, hostname: $0.hostname, ipv4: $0.ipv4, isWired: $0.isWired) }
         let found = await LANScan.profiles(for: devices, registry: ouiRegistry)
         for (id, fresh) in found {
             // Keep what an earlier scan learned if this one heard nothing (a sleeping phone doesn't announce).

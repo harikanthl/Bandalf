@@ -107,6 +107,8 @@ final class SecurityCenter {
         fresh.formUnion(await record(tool: "wifi", source: .router) { NetworkIntegrity.wifiFindings(NetworkIntegrity.wifi()) })
         fresh.formUnion(await record(tool: "dns", source: .router) { NetworkIntegrity.dnsFindings(await NetworkIntegrity.checkDNS()) })
         if !ctx.routerHost.isEmpty {
+            state = .running(step: "Listening for rogue DHCP servers…")
+            fresh.formUnion(await rogueDHCPStep(router: ctx.routerHost))
             fresh.formUnion(await record(tool: "arp", source: .router) {
                 let table = NetworkIntegrity.readARP()
                 let key = "integrity.gatewayMAC"
@@ -115,6 +117,13 @@ final class SecurityCenter {
                 if known == nil, let mac = table[ctx.routerHost] { UserDefaults.standard.set(mac, forKey: key) }
                 return findings
             })
+        }
+
+        if let outsideScan {
+            state = .running(step: "Checking what the internet can reach (from your relay)…")
+            if let result = await outsideScan() {
+                fresh.formUnion(await record(tool: "outside", source: .router) { Self.outsideFindings(ip: result.ip, open: result.open) })
+            }
         }
 
         state = .running(step: "Testing devices for known vulnerabilities (nuclei)…")
@@ -154,6 +163,51 @@ final class SecurityCenter {
     }
 
     /// Runs one tool and stores its findings; a tool that isn't installed or fails is reported, never fatal.
+    /// Rogue DHCP check: one DHCPDISCOVER from a throwaway address, 5 seconds of listening (macOS lets apps bind
+    /// port 68 without root). Part of every scan, and on request from the Security page.
+    func checkRogueDHCP(router: String) async -> String? {
+        guard case .idle = state else { return "A scan is already running." }
+        state = .running(step: "Listening for DHCP servers…")
+        defer { state = .idle }
+        _ = await rogueDHCPStep(router: router)
+        reload()
+        return nil
+    }
+
+    private func rogueDHCPStep(router: String) async -> Set<String> {
+        let result = await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .utility).async { cont.resume(returning: DHCPProbe.run(seconds: 5)) }
+        }
+        switch result {
+        case .success(let offers):
+            lastDHCP = (offers.count, .now)
+            return await record(tool: "dhcp", source: .router) { DHCPProbe.findings(offers, router: router) }
+        case .failure(let error):
+            problems.append("Rogue DHCP check couldn't listen: \(error.localizedDescription)")
+            return []
+        }
+    }
+
+    /// Set by the app when the relay is available: an outside-in port check of the home's public address.
+    @ObservationIgnored var outsideScan: (() async -> (ip: String, open: [Int])?)?
+
+    static func outsideFindings(ip: String, open: [Int]) -> [Finding] {
+        let risky: [Int: String] = [23: "Telnet", 445: "Windows file sharing", 3389: "Remote Desktop", 5900: "screen sharing (VNC)",
+                                    7547: "the ISP management service (TR-069)", 21: "FTP", 22: "SSH", 1900: "UPnP", 554: "a camera stream (RTSP)"]
+        return open.map { port in
+            let what = risky[port] ?? (port == 80 || port == 8080 || port == 8000 || port == 8888 ? "a web page" : port == 443 || port == 8443 ? "a secure web page" : "a service")
+            let severe = [23, 445, 3389, 5900, 7547, 554].contains(port)
+            return Finding(source: .router, rule: "outside.open.\(port)", severity: severe ? .critical : .high,
+                           title: "Port \(port) is open to the internet (\(what))",
+                           detail: "From outside your home, \(ip):\(port) answered. Anyone on the internet can reach whatever is behind it: the router itself, or a device it forwards to. If your provider shares one public address among customers (carrier-grade NAT), this may be the provider's equipment rather than yours.",
+                           fix: "In the router, remove port forwards you don't need (and turn off UPnP if apps keep opening them). If it's the router's own remote management, switch that off.",
+                           target: "\(ip):\(port)")
+        }
+    }
+
+    /// Servers heard in the last rogue-DHCP check.
+    private(set) var lastDHCP: (servers: Int, at: Date)?
+
     private func record(tool: String, source: FindingSource, _ body: () async throws -> [Finding]) async -> Set<String> {
         guard let scanID = try? store.beginScan(tool: tool) else { return [] }
         do {

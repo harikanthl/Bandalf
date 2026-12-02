@@ -8,8 +8,8 @@
 // - Loopback only (127.0.0.1). Requests with a browser Origin are refused (DNS rebinding, drive-by pages).
 // - Every call needs the passcode, as a Bearer header or as the last path segment (/mcp/<passcode>), because the
 //   tools reveal who is home and what's vulnerable on the network: no other program on this Mac gets that for free.
-// - Forwarded requests (a tunnel, a proxy) are refused for now. Cloud assistants (claude.ai, ChatGPT, Grok) will
-//   come through the OAuth relay instead (plan §8.1).
+// - Forwarded requests (a tunnel, a proxy) are refused. Cloud assistants (claude.ai, ChatGPT, Grok) come through
+//   Bandalf's own OAuth relay instead (RemoteAccess), which calls `respondRemote` in-process with its own allow-list.
 //
 // Lifted from ezRecord `Agents/AgentServer.swift` (our own code): the NWListener, the minimal HTTP/1.1 parser and
 // the origin checks are the same.
@@ -197,6 +197,16 @@ final class AgentServer {
         }
     }
 
+    /// A request that came through the relay (RemoteAccess): already authenticated by the relay's OAuth, so no
+    /// passcode; MCP only; and only the tools in `allowed` exist for it (tools/list is filtered, other calls refused).
+    func respondRemote(method: String, path: String, headers: [String: String], body: Data, client: String,
+                       allowed: Set<String>) async -> HTTPResponse {
+        guard path == "/mcp" || path == "/mcp/" else { return .json(["error": "not found"], status: 404) }
+        guard method == "POST" else { return HTTPResponse(status: 405, contentType: "text/plain", body: Data("Method Not Allowed".utf8)) }
+        let request = HTTPRequest(method: "POST", path: "/mcp", headers: headers, body: body)
+        return await handleMCP(request, client: client, allowed: allowed)
+    }
+
     private func call(_ name: String, _ args: [String: Any], client: String) async -> ToolResult {
         let result = await ToolRegistry.$fromOutside.withValue(true) {
             await registry.call(name, args, client: client)
@@ -209,7 +219,7 @@ final class AgentServer {
 
     // MARK: MCP (JSON-RPC 2.0)
 
-    private func handleMCP(_ request: HTTPRequest, client: String) async -> HTTPResponse {
+    private func handleMCP(_ request: HTTPRequest, client: String, allowed: Set<String>? = nil) async -> HTTPResponse {
         guard let message = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any],
               let method = message["method"] as? String else {
             return .json(Self.rpcError(id: nil, code: -32700, message: "Parse error"), status: 400)
@@ -247,10 +257,14 @@ final class AgentServer {
         case "ping":
             return .json(Self.rpcResult(id: id, [:]))
         case "tools/list":
-            return .json(Self.rpcResult(id: id, ["tools": registry.tools.map(\.definition), "ttlMs": 3_600_000, "cacheScope": "private"]))
+            let visible = registry.tools.filter { allowed?.contains($0.name) ?? true }
+            return .json(Self.rpcResult(id: id, ["tools": visible.map(\.definition), "ttlMs": 3_600_000, "cacheScope": "private"]))
         case "tools/call":
             let name = params["name"] as? String ?? ""
             let args = params["arguments"] as? [String: Any] ?? [:]
+            if let allowed, !allowed.contains(name) {
+                return .json(Self.rpcResult(id: id, ["content": [["type": "text", "text": "The tool \"\(name)\" isn't available to remote assistants. The owner can allow it in Bandalf › Settings › Remote access."]], "isError": true]))
+            }
             let named = (meta["io.modelcontextprotocol/clientInfo"] as? [String: Any])?["name"] as? String
             let result = await call(name, args, client: named.map { String($0.prefix(40)) } ?? client)
             return .json(Self.rpcResult(id: id, ["content": result.mcpContent, "isError": !result.ok]))

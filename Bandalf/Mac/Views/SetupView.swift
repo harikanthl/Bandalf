@@ -18,6 +18,10 @@ struct SetupView: View {
     @State private var password = ""
     @State private var working = false
     @State private var error: String?
+    @State private var detection: RouterDetect.Result?
+    @State private var detecting = false
+    @Environment(RouterLearner.self) private var learner
+    @Environment(ChatModel.self) private var chat
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -33,6 +37,7 @@ struct SetupView: View {
         .environment(\.colorScheme, .dark)
         .animation(Motion.out, value: step)
         .onAppear { NSApp.activate() }
+        .task { await detect() }
     }
 
     private var header: some View {
@@ -55,19 +60,31 @@ struct SetupView: View {
     private var connectForm: some View {
         VStack(alignment: .leading, spacing: 14) {
             section("ROUTER") {
-                field("Address", text: $config.host, prompt: "192.168.31.1")
-                field("Username", text: $config.username, prompt: "admin")
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Password").font(.caption).foregroundStyle(Palette.inkMuted)
-                    SecureField("Router admin password", text: $password)
-                        .textFieldStyle(.plain)
-                        .padding(8)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Palette.card))
+                detectionLine
+                Picker("Router", selection: kindBinding) {
+                    ForEach(RouterKind.pickable) { Text($0.displayName).tag("kind:" + $0.rawValue) }
+                    let recipes = RecipeStore.all()
+                    if !recipes.isEmpty {
+                        Divider()
+                        ForEach(recipes) { r in Text("\(r.name) (learned)").tag("recipe:" + r.name) }
+                    }
                 }
-                Text("This is the router's admin login (often on a sticker under the router), not your Wi-Fi password. It's stored only in your Mac's Keychain.")
+                field("Address", text: $config.host, prompt: "192.168.31.1")
+                if config.kind.needsPassword {
+                    field("Username", text: $config.username, prompt: config.kind.defaultUsername.isEmpty ? "admin" : config.kind.defaultUsername)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Password").font(.caption).foregroundStyle(Palette.inkMuted)
+                        SecureField("Router admin password", text: $password)
+                            .textFieldStyle(.plain)
+                            .padding(8)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(Palette.card))
+                    }
+                }
+                Text(config.kind.setupHint + (config.kind.needsPassword ? " Stored only in your Mac's Keychain." : ""))
                     .font(.caption2)
                     .foregroundStyle(Palette.inkFaint)
                     .fixedSize(horizontal: false, vertical: true)
+                if detection == .unknown || detection == .upnpOnly { teachBox }
             }
 
             section("DATA PLAN") {
@@ -114,7 +131,7 @@ struct SetupView: View {
                 if working { ProgressView().controlSize(.small).padding(.trailing, 6) }
                 Button(monitor.config.isConfigured ? "Reconnect" : "Connect") { Task { await connect() } }
                     .buttonStyle(ChipButtonStyle(prominent: true))
-                    .disabled(working || password.isEmpty || config.host.isEmpty)
+                    .disabled(working || (config.kind.needsPassword && password.isEmpty && Keychain.routerPassword(host: config.host, username: config.username) == nil) || config.host.isEmpty)
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -169,22 +186,105 @@ struct SetupView: View {
         working = true
         error = nil
         defer { working = false }
-        let secret = password
-        let probe = JioAirFiberAdapter(host: config.host, username: config.username, pinnedFingerprint: nil) { secret }
+        if config.kind.needsPassword, !password.isEmpty {
+            Keychain.setRouterPassword(password, host: config.host, username: config.username)
+        }
+        let probe = Monitor.makeAdapter(config, pinned: nil)
         do {
             let snap = try await probe.snapshot()
             await probe.logout()
-            guard let fp = probe.certificateFingerprint else {
-                error = "Couldn't read the router's certificate."
-                return
+            if let fp = probe.certificateFingerprint {
+                step = .trust(fingerprint: fp, devices: snap.clients.filter { $0.id != .wholeHome }.count)
+            } else {
+                monitor.completeSetup(config, password: password)
+                password = ""
+                dismissWindow(id: "setup")
             }
-            step = .trust(fingerprint: fp, devices: snap.clients.count)
         } catch let e as RouterError {
             await probe.logout()
             error = friendly(e)
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    // MARK: Detection and learning
+
+    private func detect() async {
+        guard !detecting else { return }
+        detecting = true
+        defer { detecting = false }
+        let f = await RouterDetect.fingerprint(host: config.host)
+        let result = RouterDetect.classify(f, recipes: RecipeStore.all())
+        detection = result
+        guard !monitor.config.isConfigured else { return }
+        switch result {
+        case .builtIn(let kind): setKind(kind)
+        case .recipe(let name): config.kind = .recipe; config.recipeName = name
+        case .upnpOnly, .unknown: setKind(.upnp)
+        }
+    }
+
+    private func setKind(_ kind: RouterKind) {
+        config.kind = kind
+        config.recipeName = nil
+        if !kind.defaultUsername.isEmpty || kind == .unifi || kind == .fritzbox { config.username = kind.defaultUsername }
+    }
+
+    private var kindBinding: Binding<String> {
+        Binding(get: { config.kind == .recipe ? "recipe:" + (config.recipeName ?? "") : "kind:" + config.kind.rawValue },
+                set: { tag in
+                    if tag.hasPrefix("recipe:") { config.kind = .recipe; config.recipeName = String(tag.dropFirst(7)) }
+                    else if let k = RouterKind(rawValue: String(tag.dropFirst(5))) { setKind(k) }
+                })
+    }
+
+    @ViewBuilder private var detectionLine: some View {
+        HStack(spacing: 6) {
+            if detecting { ProgressView().controlSize(.mini); Text("Looking at your router…") }
+            else if let detection {
+                Image(systemName: detection == .unknown || detection == .upnpOnly ? "questionmark.circle" : "checkmark.circle.fill")
+                    .foregroundStyle(detection == .unknown || detection == .upnpOnly ? Palette.ember : Palette.elven)
+                switch detection {
+                case .builtIn(let k): Text("Found: \(k.displayName)")
+                case .recipe(let n): Text("Found: \(n) (learned)")
+                case .upnpOnly: Text("Bandalf can read this router's household total, but doesn't know it yet")
+                case .unknown: Text("Bandalf doesn't recognise this router yet")
+                }
+            }
+        }
+        .font(.caption).foregroundStyle(Palette.inkMuted)
+    }
+
+    /// Unknown router: start with UPnP, and let AI learn the rest.
+    private var teachBox: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Let AI learn it").font(.caption.weight(.semibold)).foregroundStyle(Palette.ink)
+            Text("Bandalf's learner reads your router's admin pages (read-only, on your network only) to work out how to list devices, then asks you before saving what it learned. Enter the router's admin login above first.")
+                .font(.caption2).foregroundStyle(Palette.inkFaint).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button(learner.state == .running ? "Learning…" : "Teach Bandalf this router") {
+                    if !password.isEmpty { Keychain.setRouterPassword(password, host: config.host, username: config.username) }
+                    var c = config
+                    if c.kind != .recipe { c.kind = .upnp }
+                    monitor.completeSetup(c, password: "")
+                    learner.start()
+                }
+                .buttonStyle(ChipButtonStyle(prominent: true))
+                .disabled(!learner.canRun || learner.state == .running || config.username.isEmpty)
+                if !learner.canRun { Text("Pick a model in Ask Bandalf first.").font(.caption2).foregroundStyle(Palette.inkFaint) }
+            }
+            ForEach(Array(learner.log.suffix(6).enumerated()), id: \.offset) { _, line in
+                Text(line).font(.caption2.monospaced()).foregroundStyle(Palette.inkFaint).lineLimit(1)
+            }
+            switch learner.state {
+            case .done(let text): Text(text).font(.caption).foregroundStyle(Palette.inkMuted).fixedSize(horizontal: false, vertical: true)
+            case .failed(let why): Text(why).font(.caption).foregroundStyle(Palette.mordor)
+            default: EmptyView()
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Palette.card))
     }
 
     private func friendly(_ e: RouterError) -> String {

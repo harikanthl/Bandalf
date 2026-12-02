@@ -10,6 +10,7 @@
 import BandalfCore
 import CryptoKit
 import Foundation
+import RouterKit
 import SecurityKit
 
 extension ToolRegistry {
@@ -38,6 +39,30 @@ extension ToolRegistry {
                       properties: ["period": Self.period, "from": Self.from, "to": Self.to, "device": Schema.device,
                                    "step": Schema.string("Bucket size (default: hour for periods up to 2 days, else day).", enum: ["hour", "day"])],
                       readOnly: true) { [unowned self] args in try series(args) },
+
+            AgentTool(name: "pause_device", title: "Pause or resume a device's internet",
+                      description: "Block (paused: true) or allow (paused: false) one device's internet access through the router. The person approves it on their Mac. Only on routers that support it (router_status › router_can).",
+                      properties: ["device": Schema.device, "paused": ["type": "boolean", "description": "true to pause, false to resume."]],
+                      required: ["device", "paused"], confirm: true) { [unowned self] args in
+                          let r = try row(for: JSON.string(args, "device") ?? "")
+                          let on = (args["paused"] as? Bool) ?? true
+                          try await monitor.setPaused(r.id, paused: on)
+                          return on ? "Paused \(r.name)'s internet." : "\(r.name) is back online."
+                      },
+
+            AgentTool(name: "reboot_router", title: "Restart the router",
+                      description: "Restart the home router (everyone is offline for a minute or two). The person approves it on their Mac. Only on routers that support it.",
+                      confirm: true) { [unowned self] _ in
+                          try await monitor.rebootRouter()
+                          return "The router is restarting. Bandalf reconnects when it's back."
+                      },
+
+            AgentTool(name: "daily_digest", title: "Daily digest",
+                      description: "Today's summary of the home network in a few plain lines: yesterday's data and the busiest devices, the plan and forecast, devices that joined, and the security state. Good for 'how's my network doing' or a morning check.",
+                      readOnly: true) { [unowned self] _ in
+                          let d = digest?.build()
+                          return ["title": d?.title ?? "", "points": d?.points ?? [], "needs_attention": d?.needsAttention ?? false] as [String: Any]
+                      },
 
             AgentTool(name: "security_overview", title: "Security at a glance",
                       description: "The network's security in one view: a level (good, watch, act), a plain headline, and counts of actively exploited flaws (CISA KEV), serious findings, devices not yet marked as the person's own, things reachable from the internet, services without post-quantum key exchange, days since the last scan, and checks that couldn't run. Start here for any safety question.",
@@ -135,7 +160,7 @@ extension ToolRegistry {
         case .failed(let why): phase = "failed"; problem = why
         }
         var out: [String: Any] = [
-            "router": "Jio AirFiber", "address": monitor.config.host, "status": phase,
+            "router": monitor.routerName, "router_can": Self.capabilityNames(monitor.capabilities), "address": monitor.config.host, "status": phase,
             "devices_known": monitor.rows.count, "devices_online": monitor.rows.filter(\.isOnline).count,
             "poll_every_seconds": 60,
             "plan": ["cap_gb": monitor.config.capGB > 0 ? monitor.config.capGB as Any : "unlimited", "cycle_start_day": monitor.config.cycleStartDay],
@@ -183,6 +208,11 @@ extension ToolRegistry {
             if let n = p.announcedName { d["announced_name"] = n }
         }
         return d
+    }
+
+    static func capabilityNames(_ c: RouterCapabilities) -> [String] {
+        [(RouterCapabilities.listClients, "list_devices"), (.perDeviceBytes, "per_device_usage"), (.wanBytes, "household_total"),
+         (.pauseDevice, "pause_device"), (.reboot, "reboot")].filter { c.contains($0.0) }.map(\.1)
     }
 
     private func securityOverview() -> [String: Any] {

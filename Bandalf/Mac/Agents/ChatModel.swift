@@ -378,6 +378,12 @@ final class ChatModel {
 
     // MARK: - Client
 
+    /// The chat's model for a background agent (the router learner). Apple's on-device model is too small for it.
+    func agentClient() throws -> (any LLMToolClient, String) {
+        guard provider.wire != .appleOnDevice else { throw LLMError.unavailable("Pick a cloud or local server model in Ask Bandalf for this.") }
+        return (try makeClient(), model.trimmingCharacters(in: .whitespaces))
+    }
+
     private func makeClient() throws -> any LLMToolClient {
         let p = provider
         let key = p.keychainAccount.flatMap(KeychainService.get)
@@ -394,6 +400,25 @@ final class ChatModel {
             return OpenAICompatibleClient(baseURL: base, apiKey: key, reasoningEffort: p.id == "gemini" ? "low" : nil)
         case .appleOnDevice:
             throw LLMError.unavailable("Apple Intelligence runs without a client.")
+        }
+    }
+
+    /// A short, friendly rewrite of the digest's points with whichever model Ask Bandalf uses. nil on any failure:
+    /// the plain digest is always there.
+    func writeProse(points: [String]) async -> String? {
+        let instruction = "Rewrite these notes about the person's home network as two or three short, friendly sentences for a morning notification. Keep every number exactly. No greeting, no markdown."
+        let notes = points.joined(separator: "\n")
+        do {
+            if provider.wire == .appleOnDevice {
+                var text = ""
+                for try await delta in OnDeviceLLM(instructions: instruction).streamText(prompt: notes) { text += delta }
+                return text.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            }
+            let text = try await makeClient().complete(messages: [LLMMessage(.system, instruction), LLMMessage(.user, notes)],
+                                                       model: model.trimmingCharacters(in: .whitespaces))
+            return text.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        } catch {
+            return nil
         }
     }
 
@@ -441,4 +466,8 @@ final class ChatModel {
         }
         return error.localizedDescription
     }
+}
+
+extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

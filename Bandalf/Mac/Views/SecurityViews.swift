@@ -151,6 +151,7 @@ struct SecurityWindow: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                DHCPCheckRow()
                 if !security.problems.isEmpty {
                     ForEach(security.problems, id: \.self) { p in
                         Label(p, systemImage: "exclamationmark.triangle")
@@ -243,5 +244,29 @@ private struct ConsentCard: View {
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 10).fill(Palette.card))
+    }
+}
+
+/// On-demand rogue DHCP check (needs the administrator password, so it isn't part of the automatic scan).
+private struct DHCPCheckRow: View {
+    @Environment(SecurityCenter.self) private var security
+    @Environment(Monitor.self) private var monitor
+    @State private var message: String?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "dot.radiowaves.left.and.right").foregroundStyle(Palette.aether)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Rogue DHCP check").font(.callout.weight(.medium)).foregroundStyle(Palette.ink)
+                Text(message ?? security.lastDHCP.map { "Last check: \($0.servers) server\($0.servers == 1 ? "" : "s") answered, \($0.at.formatted(date: .omitted, time: .shortened))." }
+                     ?? "Listens 5 seconds for devices handing out network addresses. Only your router should answer. Also part of every scan.")
+                    .font(.caption).foregroundStyle(Palette.inkMuted).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button("Check") { Task { message = await security.checkRogueDHCP(router: monitor.config.host) } }
+                .buttonStyle(ChipButtonStyle())
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Palette.card))
     }
 }

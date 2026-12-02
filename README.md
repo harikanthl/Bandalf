@@ -2,7 +2,11 @@
 
 Bandalf watches your home network from your Mac. It works with the router you already own:
 
-- **Who's using my data:** usage for each device per day, week and billing cycle, measured against your plan's cap. It forecasts when you'll run out and alerts you before you do. Supported now: Jio AirFiber. More router brands are coming.
+- **Who's using my data:** usage per device per day, week and billing cycle, measured against your plan's cap, with a forecast and alerts before you run out.
+- **Works with your router:** Bandalf recognises it on first run.
+  - Per-device usage: Jio AirFiber, OpenWrt (with nlbwmon), UniFi, MikroTik.
+  - Devices plus household total: FRITZ!Box, ASUS, or any router over UPnP.
+  - Any other router: an AI agent (Bandalf's own, or yours over MCP) can learn it as a **router recipe**. Recipes are read-only, tested against the live router, and saved only with your approval.
 - **What's on my network:** every device, identified by its maker and by what it announces about itself (Bonjour, UPnP). You get an alert when a new device joins, with Trust and Not mine buttons.
 - **Is my network safe:** defensive checks built on open-source tools, each explained in plain language:
   - nuclei, with CISA's list of actively exploited vulnerabilities
@@ -31,6 +35,10 @@ claude plugin install bandalf@bandalf
 ```
 
 This adds Bandalf's tools and the skills `/bandalf:setup`, `/bandalf:network-report`, `/bandalf:security-audit` and `/bandalf:quota-check`. Bandalf must be running on the same Mac, with **Settings > AI assistants** turned on. The plugin reads the assistant passcode from your Keychain, so it never sits in a config file.
+
+## Remote access (claude.ai, ChatGPT, Grok…)
+
+Run `relay/scripts/deploy.sh` to put a small relay in your own Cloudflare account, then paste the code it prints into **Settings › Remote access**. Assistants sign in with a one-time pairing code. They can only read unless you allow more, and every action still needs your **Allow** on the Mac. See [relay/README.md](relay/README.md).
 
 ## Licence
 

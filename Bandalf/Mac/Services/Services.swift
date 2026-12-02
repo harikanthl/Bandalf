@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import BandalfCore
 import Foundation
+import RouterKit
 import Security
 import SystemConfiguration
 
 /// Router connection + plan settings (no secrets — the password lives in the Keychain).
 struct RouterConfig: Codable, Equatable {
+    /// Which adapter. Configs from before multi-router support are Jio AirFiber.
+    var kind: RouterKind = .jioAirFiber
+    /// For `.recipe`: the saved recipe's name (RecipeStore).
+    var recipeName: String?
     var host: String = Gateway.current() ?? "192.168.31.1"
     var username: String = "admin"
     /// SHA-256 of the router's certificate, confirmed by the user at setup.
@@ -18,7 +23,28 @@ struct RouterConfig: Codable, Equatable {
         BillingCycle(startDay: cycleStartDay, capBytes: capGB > 0 ? UInt64(capGB * 1_000_000_000) : nil)
     }
 
-    var isConfigured: Bool { pinnedFingerprint != nil && Keychain.routerPassword(host: host, username: username) != nil }
+    var isConfigured: Bool {
+        guard !host.isEmpty else { return false }
+        if kind == .upnp { return UserDefaults.standard.bool(forKey: "routerConfig.upnpConfirmed") }
+        // Jio is always HTTPS and must be pinned; others pin only when they use HTTPS.
+        if kind == .jioAirFiber && pinnedFingerprint == nil { return false }
+        return Keychain.routerPassword(host: host, username: username) != nil || needsNoPassword
+    }
+
+    private var needsNoPassword: Bool { kind == .recipe && RecipeStore.load(recipeName ?? "")?.login == nil }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decodeIfPresent(RouterKind.self, forKey: .kind) ?? .jioAirFiber
+        recipeName = try c.decodeIfPresent(String.self, forKey: .recipeName)
+        host = try c.decodeIfPresent(String.self, forKey: .host) ?? (Gateway.current() ?? "192.168.31.1")
+        username = try c.decodeIfPresent(String.self, forKey: .username) ?? "admin"
+        pinnedFingerprint = try c.decodeIfPresent(String.self, forKey: .pinnedFingerprint)
+        cycleStartDay = try c.decodeIfPresent(Int.self, forKey: .cycleStartDay) ?? 1
+        capGB = try c.decodeIfPresent(Double.self, forKey: .capGB) ?? 1000
+    }
 
     private static let key = "routerConfig.v1"
 
@@ -118,5 +144,26 @@ struct LedgerStore {
     func save(_ ledger: UsageLedger) {
         guard let data = try? JSONEncoder().encode(ledger) else { return }
         try? data.write(to: url, options: [.atomic])
+    }
+}
+
+/// Router recipes an AI agent taught Bandalf, one JSON file each in Application Support/Bandalf/routers.
+enum RecipeStore {
+    static var folder: URL { URL.applicationSupportDirectory.appending(path: "Bandalf/routers", directoryHint: .isDirectory) }
+
+    static func all() -> [RouterRecipe] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "json" }.compactMap { try? JSONDecoder().decode(RouterRecipe.self, from: Data(contentsOf: $0)) }
+            .sorted { $0.name < $1.name }
+    }
+
+    static func load(_ name: String) -> RouterRecipe? { all().first { $0.name == name } }
+
+    static func save(_ recipe: RouterRecipe) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let safe = recipe.name.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" }
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try enc.encode(recipe).write(to: folder.appending(path: String(safe) + ".json"), options: .atomic)
     }
 }

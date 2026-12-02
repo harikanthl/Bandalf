@@ -7,6 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		6CBAA05C8A32E98C9F91C148 /* RouterLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = F28A190E3F66B8641E1DB227 /* RouterLab.swift */; };
+		22E74FF49BD794654D3EA13E /* RemoteAccessViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE3D80E5156442D4A83CA201 /* RemoteAccessViews.swift */; };
+		67815717988E4608FE6783D0 /* RemoteAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 648C3B66E3CE64A9099B2EF7 /* RemoteAccess.swift */; };
+		8D731A7ADD38E0C57407FA34 /* DigestViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B436FA62D11C9D5E2317AA /* DigestViews.swift */; };
+		C73BA4BCE156F2678115881C /* DigestCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE99CD37B47332C2F9FFBB46 /* DigestCenter.swift */; };
 		D8BC74D753D4F9F3F3AE0EBB /* UsageInsights.swift in Sources */ = {isa = PBXBuildFile; fileRef = 294EF5583E39ED243FCCA206 /* UsageInsights.swift */; };
 		F087B7CFBA065560F94A15EC /* AIProviders.swift in Sources */ = {isa = PBXBuildFile; fileRef = E89FBD7318C3AABC9935A98A /* AIProviders.swift */; };
 		8688E584DFB6460DA65CC74C /* Discovery in Frameworks */ = {isa = PBXBuildFile; productRef = 5CF703E002805D89C518AB17 /* Discovery */; };
@@ -47,6 +52,11 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		F28A190E3F66B8641E1DB227 /* RouterLab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouterLab.swift; sourceTree = "<group>"; };
+		AE3D80E5156442D4A83CA201 /* RemoteAccessViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteAccessViews.swift; sourceTree = "<group>"; };
+		648C3B66E3CE64A9099B2EF7 /* RemoteAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteAccess.swift; sourceTree = "<group>"; };
+		C0B436FA62D11C9D5E2317AA /* DigestViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DigestViews.swift; sourceTree = "<group>"; };
+		DE99CD37B47332C2F9FFBB46 /* DigestCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DigestCenter.swift; sourceTree = "<group>"; };
 		294EF5583E39ED243FCCA206 /* UsageInsights.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageInsights.swift; sourceTree = "<group>"; };
 		E89FBD7318C3AABC9935A98A /* AIProviders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIProviders.swift; sourceTree = "<group>"; };
 		2D26EC9FD7CCD4BEF7EA1497 /* IslandView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Island/IslandView.swift; sourceTree = "<group>"; };
@@ -123,6 +133,7 @@
 				45CAB55EB049F9CC96A3D49B /* AlertCenter.swift */,
 				A6E757E79F5256BB5C3A31F0 /* Monitor.swift */,
 				DF5585409CCF4B7E2394C89D /* SecurityCenter.swift */,
+				DE99CD37B47332C2F9FFBB46 /* DigestCenter.swift */,
 			);
 			path = Model;
 			sourceTree = "<group>";
@@ -162,6 +173,8 @@
 			children = (
 				AC1B3E77DCCD534F0B98CBCF /* AgentApprovals.swift */,
 				9850B007C80DF535F7020CE0 /* AgentServer.swift */,
+				F28A190E3F66B8641E1DB227 /* RouterLab.swift */,
+				648C3B66E3CE64A9099B2EF7 /* RemoteAccess.swift */,
 				398CD42D62931482755800FA /* ChatModel.swift */,
 				E89FBD7318C3AABC9935A98A /* AIProviders.swift */,
 				9ABE1E550BC0972A3A987C47 /* BandalfTools.swift */,
@@ -189,6 +202,8 @@
 			children = (
 				5294BA25A5C7106513D3C868 /* AssistantsSettings.swift */,
 				66744998AE60E829075B3B63 /* ChatPage.swift */,
+				AE3D80E5156442D4A83CA201 /* RemoteAccessViews.swift */,
+				C0B436FA62D11C9D5E2317AA /* DigestViews.swift */,
 				294EF5583E39ED243FCCA206 /* UsageInsights.swift */,
 				2D26EC9FD7CCD4BEF7EA1497 /* IslandView.swift */,
 				B25398C6E4BFB9517B5F3B57 /* IslandController.swift */,
@@ -334,11 +349,15 @@
 			files = (
 				B052BA587DC4E89E57BD4D39 /* AgentApprovals.swift in Sources */,
 				F657C39D22AAE98DCE0BC258 /* AgentServer.swift in Sources */,
+				6CBAA05C8A32E98C9F91C148 /* RouterLab.swift in Sources */,
+				67815717988E4608FE6783D0 /* RemoteAccess.swift in Sources */,
 				A403E0E2690B144112521355 /* ChatModel.swift in Sources */,
 				F087B7CFBA065560F94A15EC /* AIProviders.swift in Sources */,
 				0DB0D9EA0D7580F1C11CE8DA /* AlertCenter.swift in Sources */,
 				8B26883B5193541B275A4382 /* AssistantsSettings.swift in Sources */,
 				5CEB3FD0FBB4EBE3CFE410F1 /* ChatPage.swift in Sources */,
+				22E74FF49BD794654D3EA13E /* RemoteAccessViews.swift in Sources */,
+				8D731A7ADD38E0C57407FA34 /* DigestViews.swift in Sources */,
 				D8BC74D753D4F9F3F3AE0EBB /* UsageInsights.swift in Sources */,
 				ADBFDF0A20BB73BF0909A94B /* IslandView.swift in Sources */,
 				504506750166BC9FCEFB3649 /* IslandController.swift in Sources */,
@@ -352,6 +371,7 @@
 				D669DE43AB64B49018C33B80 /* NetworkMap.swift in Sources */,
 				E9037AC2163794207BBF52D5 /* QuotaRing.swift in Sources */,
 				71E415204A1EA6B0AC757CA2 /* SecurityCenter.swift in Sources */,
+				C73BA4BCE156F2678115881C /* DigestCenter.swift in Sources */,
 				587C9BF92CCD63A64FA35EB9 /* SecurityViews.swift in Sources */,
 				C6DCA48816A5FFA4BCF9E55B /* Services.swift in Sources */,
 				696A214038ED5AAFA889B318 /* SetupView.swift in Sources */,

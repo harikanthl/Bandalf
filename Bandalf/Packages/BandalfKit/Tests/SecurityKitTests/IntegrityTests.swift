@@ -52,3 +52,23 @@ import Testing
         #expect(NetworkIntegrity.wifiFindings(.init(ssid: "Home", security: "WPA2", rank: 2, twins: 1)).map(\.rule) == ["wifi.wpa3", "wifi.eviltwin"])
     }
 }
+
+@Suite struct DHCPTests {
+    @Test func discoverAndOfferRoundTrip() throws {
+        let mac: [UInt8] = [0x02, 0, 0x5e, 0, 0x53, 1]
+        let d = DHCPProbe.discover(xid: 0xA1B2C3D4, mac: mac)
+        #expect(d.count == 300 && d[0] == 1 && d[10] == 0x80 && Array(d[236...239]) == [99, 130, 83, 99] && d[240] == 53 && d[242] == 1)
+        // Build an OFFER from server 192.0.2.1 offering 192.0.2.77, router 192.0.2.1, DNS 192.0.2.1 + 198.51.100.53.
+        var o = d
+        o[0] = 2
+        o[16...19] = [192, 0, 2, 77]
+        o.replaceSubrange(240..<o.count, with: [53, 1, 2, 54, 4, 192, 0, 2, 1, 3, 4, 192, 0, 2, 1, 6, 8, 192, 0, 2, 1, 198, 51, 100, 53, 255])
+        let offer = try #require(DHCPProbe.parseOffer(o, xid: 0xA1B2C3D4))
+        #expect(offer == .init(server: "192.0.2.1", offered: "192.0.2.77", router: "192.0.2.1", dns: ["192.0.2.1", "198.51.100.53"]))
+        #expect(DHCPProbe.parseOffer(o, xid: 1) == nil)
+        #expect(DHCPProbe.findings([offer], router: "192.0.2.1").isEmpty)
+        var rogue = offer
+        rogue.server = "192.0.2.66"
+        #expect(DHCPProbe.findings([offer, rogue], router: "192.0.2.1").first?.rule == "dhcp.rogue")
+    }
+}

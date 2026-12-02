@@ -2,6 +2,7 @@
 import BandalfCore
 import BandalfStore
 import Charts
+import RouterKit
 import SecurityKit
 import SwiftUI
 
@@ -150,6 +151,8 @@ struct OverviewPage: View {
                         .shadow(color: Palette.aether.opacity(0.3), radius: 20)
                 }
                 .padding(.bottom, 4)
+
+                DigestCard()
 
                 Card(title: "Daily usage this cycle") {
                     UsageChart(points: daily, unit: .day, budgetPerStep: dailyBudget)
@@ -335,6 +338,14 @@ struct DeviceDetail: View {
                         }
                     }
                     Spacer()
+                    if monitor.capabilities.contains(.pauseDevice), row.id != .wholeHome {
+                        let isPaused = monitor.paused.contains(row.id)
+                        Button(isPaused ? "Resume internet" : "Pause internet") {
+                            Task { try? await monitor.setPaused(row.id, paused: !isPaused) }
+                        }
+                        .buttonStyle(ChipButtonStyle())
+                        .help(isPaused ? "Let this device back online" : "Block this device's internet through the router until you resume it")
+                    }
                     if monitor.trusted.contains(row.id) {
                         Label("Yours", systemImage: "checkmark.seal").font(.callout).foregroundStyle(Palette.elven)
                             .contextMenu { Button("Mark as not trusted") { monitor.distrust(row.id) } }
@@ -456,6 +467,8 @@ struct SettingsPage: View {
                             .disabled(monitor.isDiscovering)
                     }
                 }
+                DigestSettingsCard()
+                RemoteAccessCard()
                 AssistantsCard()
                 Card(title: "Credits") {
                     Text("Fluent Emoji © Microsoft (MIT). Bandalf is free software under the GNU GPL v3 or later.")

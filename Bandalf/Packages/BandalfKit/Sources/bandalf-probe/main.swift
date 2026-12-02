@@ -14,6 +14,22 @@ import Foundation
 import RouterKit
 import SecurityKit
 
+if CommandLine.arguments.dropFirst().first == "detect" {
+    let host = CommandLine.arguments.dropFirst(2).first ?? "192.168.31.1"
+    let f = await RouterDetect.fingerprint(host: host)
+    print("title: \(f.title ?? "-") | server: \(f.server ?? "-") | https: \(f.https) | paths: \(f.paths) | upnp: \(f.upnpManufacturer ?? "-") / \(f.upnpModel ?? "-")")
+    print("→ \(RouterDetect.classify(f))")
+    exit(0)
+}
+
+if CommandLine.arguments.dropFirst().first == "dhcp" {
+    switch DHCPProbe.run(seconds: 5) {
+    case .success(let offers): print("offers: \(offers)")
+    case .failure(let e): print("error: \(e)")
+    }
+    exit(0)
+}
+
 if CommandLine.arguments.dropFirst().first == "integrity" {
     let dns = await NetworkIntegrity.checkDNS()
     print("DNS: not-found rewritten → \(dns.nxdomainRewritten.isEmpty ? "no" : dns.nxdomainRewritten.joined(separator: ","))  forged → \(dns.forged.isEmpty ? "none" : "\(dns.forged)")")

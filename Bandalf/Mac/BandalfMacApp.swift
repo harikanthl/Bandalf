@@ -14,6 +14,10 @@ final class AppState {
     let agents: AgentServer
     let chat: ChatModel
     let island: IslandController
+    let digest: DigestCenter
+    let remote: RemoteAccess
+    let lab: RouterLab
+    let learner: RouterLearner
 
     init() {
         let dir = URL.applicationSupportDirectory.appending(path: "Bandalf", directoryHint: .isDirectory)
@@ -39,6 +43,15 @@ final class AppState {
         tools = ToolRegistry(monitor: monitor, security: security, alerts: alerts)
         agents = AgentServer(registry: tools)
         chat = ChatModel(registry: tools)
+        digest = DigestCenter(monitor: monitor, security: security, alerts: alerts, chat: chat)
+        tools.digest = digest
+        // Cloud assistants through the person's own relay (off until set up).
+        remote = RemoteAccess(server: agents, registry: tools)
+        let remote = remote
+        security.outsideScan = { await remote.selfScan() }
+        // Teaching Bandalf new routers: the lab's tools for any agent, and Bandalf's own learner.
+        lab = RouterLab(monitor: monitor, registry: tools)
+        learner = RouterLearner(registry: tools, chat: chat)
         // The notch island (or a top-centre pill on Macs without a notch).
         island = IslandController(monitor: monitor, security: security, alerts: alerts)
         agents.start()
@@ -65,6 +78,8 @@ struct BandalfMacApp: App {
         Window("Bandalf", id: "setup") {
             SetupView()
                 .environment(app.monitor)
+                .environment(app.learner)
+                .environment(app.chat)
         }
         .windowResizability(.contentSize)
         .windowStyle(.hiddenTitleBar)
@@ -77,6 +92,8 @@ struct BandalfMacApp: App {
                 .environment(app.alerts)
                 .environment(app.agents)
                 .environment(app.chat)
+                .environment(app.digest)
+                .environment(app.remote)
         }
         .defaultSize(width: 1080, height: 760)
         .defaultLaunchBehavior(.suppressed)

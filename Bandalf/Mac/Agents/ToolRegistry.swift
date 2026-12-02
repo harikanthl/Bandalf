@@ -64,6 +64,8 @@ final class ToolRegistry {
     let security: SecurityCenter
     let alerts: AlertCenter
     let approvals = AgentApprovals()
+    /// Set once the digest exists (it's built after the chat, which needs this registry).
+    weak var digest: DigestCenter?
     private(set) var tools: [AgentTool] = []
 
     /// True while a call that came through the agent server runs. Set only by AgentServer, never from anything a
@@ -78,6 +80,9 @@ final class ToolRegistry {
     }
 
     func tool(named name: String) -> AgentTool? { tools.first { $0.name == name } }
+
+    /// Tools that live elsewhere (the router lab) join the same list.
+    func add(_ more: [AgentTool]) { tools += more.filter { t in !tools.contains { $0.name == t.name } } }
 
     func call(_ name: String, _ arguments: [String: Any], client: String = "assistant") async -> ToolResult {
         guard let tool = tool(named: name) else {
