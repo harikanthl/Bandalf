@@ -214,8 +214,14 @@ final class ChatModel {
         items.append(.user(UUID(), text))
         transcript.append(LLMMessage(.user, text))
         isRunning = true
-        task = Task { await run() }
+        generation += 1
+        let gen = generation
+        task = Task { await run(gen) }
     }
+
+    /// Which conversation turn is current. A run that was stopped (or belongs to a chat that's been cleared) checks
+    /// it before touching the conversation, so it can't write "Stopped." into the next chat or end the next run.
+    @ObservationIgnored private var generation = 0
 
     func stop() {
         task?.cancel()
@@ -228,6 +234,9 @@ final class ChatModel {
 
     func newChat() {
         stop()
+        generation += 1
+        isRunning = false
+        task = nil
         items.removeAll()
         transcript.removeAll()
     }
@@ -238,11 +247,13 @@ final class ChatModel {
         continuation.resume(returning: allow)
     }
 
-    private func run() async {
+    private func run(_ gen: Int) async {
         defer {
-            isRunning = false
-            task = nil
-            items.removeAll { if case .activity = $0 { true } else { false } }
+            if gen == generation {
+                isRunning = false
+                task = nil
+                items.removeAll { if case .activity = $0 { true } else { false } }
+            }
         }
         do {
             if provider.wire == .appleOnDevice {
@@ -259,12 +270,15 @@ final class ChatModel {
                 }
             }
         } catch LLMError.cancelled {
+            guard gen == generation else { return }
             items.append(.notice(UUID(), "Stopped."))
             closeDanglingTurn()
         } catch is CancellationError {
+            guard gen == generation else { return }
             items.append(.notice(UUID(), "Stopped."))
             closeDanglingTurn()
         } catch {
+            guard gen == generation else { return }
             items.append(.notice(UUID(), Self.explain(error)))
             closeDanglingTurn()
         }
@@ -361,7 +375,14 @@ final class ChatModel {
         if tool.confirm {
             let approval = Approval(title: tool.title, detail: AgentApprovals.describe(args))
             items.append(.approval(approval))
+            // Unanswered for five minutes is a no, so the chat doesn't stay busy forever.
+            let timer = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(300))
+                guard !Task.isCancelled else { return }
+                self?.answer(approval.id, allow: false)
+            }
             let allowed = await withCheckedContinuation { waiting[approval.id] = $0 }
+            timer.cancel()
             guard allowed else {
                 return "The person tapped Don't Allow for \(tool.name). Don't retry; ask what they'd like instead."
             }

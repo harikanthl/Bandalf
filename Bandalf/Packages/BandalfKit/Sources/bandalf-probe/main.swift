@@ -31,10 +31,10 @@ if CommandLine.arguments.dropFirst().first == "dhcp" {
 }
 
 if CommandLine.arguments.dropFirst().first == "integrity" {
-    let dns = await NetworkIntegrity.checkDNS()
+    let dns = await NetworkIntegrity.checkDNS(resolver: "192.168.31.1")
     print("DNS: not-found rewritten → \(dns.nxdomainRewritten.isEmpty ? "no" : dns.nxdomainRewritten.joined(separator: ","))  forged → \(dns.forged.isEmpty ? "none" : "\(dns.forged)")")
     if let w = NetworkIntegrity.wifi() { print("Wi-Fi: \(w.security) (rank \(w.rank)), weaker twins: \(w.twins)") } else { print("Wi-Fi: not on Wi-Fi") }
-    let table = NetworkIntegrity.readARP()
+    let table = NetworkIntegrity.readARP(interface: CommandLine.arguments.dropFirst(2).first)
     print("ARP: \(table.count) entries; impostors of 192.168.31.1: \(NetworkIntegrity.impostors(table: table, gateway: "192.168.31.1"))")
     exit(0)
 }

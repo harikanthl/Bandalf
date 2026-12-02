@@ -5,6 +5,7 @@
 // (GetGenericPortMappingEntry, read-only) and its external address, and explain what's exposed.
 // Protocol: UPnP Device Architecture + IGD WANIPConnection:1/2. Design reference: miniupnp (BSD-3).
 
+import BandalfCore
 import Foundation
 
 public struct PortMapping: Sendable, Hashable {
@@ -29,13 +30,7 @@ public enum UPnPAudit {
 
     /// The LOCATION header of an SSDP response.
     public static func location(fromSSDP response: String) -> URL? {
-        for line in response.split(whereSeparator: \.isNewline) {
-            let parts = line.split(separator: ":", maxSplits: 1)
-            if parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces).lowercased() == "location" {
-                return URL(string: parts[1].trimmingCharacters(in: .whitespaces))
-            }
-        }
-        return nil
+        SSDP.header("LOCATION", in: response).flatMap(URL.init(string:))
     }
 
     /// Find the WAN connection service's control URL in a device-description XML.
@@ -47,7 +42,9 @@ public enum UPnPAudit {
         let base = p.urlBase.flatMap(URL.init(string:)) ?? location
         guard let svc = p.services.first(where: { $0.type.contains("WANIPConnection") })
                 ?? p.services.first(where: { $0.type.contains("WANPPPConnection") }),
-              let control = URL(string: svc.control, relativeTo: base)?.absoluteURL else { return nil }
+              let control = URL(string: svc.control, relativeTo: base)?.absoluteURL,
+              // Control requests stay on the device that answered: a description can't redirect them elsewhere.
+              control.scheme == "http", control.host()?.lowercased() == location.host()?.lowercased() else { return nil }
         return UPnPGateway(location: location, controlURL: control, serviceType: svc.type, friendlyName: p.friendlyName)
     }
 
@@ -125,42 +122,27 @@ public enum UPnPAudit {
     // MARK: Network (macOS hub)
 
     #if os(macOS)
-    /// SSDP M-SEARCH for an Internet Gateway Device. Returns nil if none answers within `timeout`.
-    public static func discover(timeout: TimeInterval = 3) async -> URL? {
-        await withCheckedContinuation { (cont: CheckedContinuation<URL?, Never>) in
-            DispatchQueue.global(qos: .utility).async {
-                cont.resume(returning: ssdpSearch(timeout: timeout))
-            }
-        }
-    }
-
-    static func ssdpSearch(timeout: TimeInterval) -> URL? {
-        let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
-        guard fd >= 0 else { return nil }
-        defer { close(fd) }
-        var tv = timeval(tv_sec: 0, tv_usec: 300_000)
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-        var addr = sockaddr_in()
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = in_port_t(1900).bigEndian
-        inet_pton(AF_INET, "239.255.255.250", &addr.sin_addr)
+    /// SSDP M-SEARCH for an Internet Gateway Device (the shared BandalfCore.SSDP search). nil if none answers.
+    /// - gateway: the router's address; only its own answer counts (any LAN device can answer SSDP).
+    public static func discover(gateway: String?, timeout: TimeInterval = 3) async -> URL? {
         for st in ["urn:schemas-upnp-org:device:InternetGatewayDevice:1", "urn:schemas-upnp-org:device:InternetGatewayDevice:2",
                    "urn:schemas-upnp-org:service:WANIPConnection:1"] {
-            let msg = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: \(st)\r\n\r\n"
-            _ = msg.withCString { p in
-                withUnsafePointer(to: &addr) {
-                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { sendto(fd, p, strlen(p), 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
-                }
-            }
-        }
-        let deadline = Date().addingTimeInterval(timeout)
-        var buf = [UInt8](repeating: 0, count: 4096)
-        while Date() < deadline {
-            let n = recv(fd, &buf, buf.count, 0)
-            if n > 0, let text = String(bytes: buf[0..<n], encoding: .utf8), let loc = location(fromSSDP: text) { return loc }
+            let answers = await SSDP.search(st, listen: timeout)
+            if let a = answers.first(where: { gateway == nil || $0.from == gateway }) { return a.location }
         }
         return nil
     }
+
+    /// Requests to the gateway follow no redirects (a redirect could point them anywhere).
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? { nil }
+    }
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 5
+        return URLSession(configuration: c, delegate: NoRedirect(), delegateQueue: nil)
+    }()
 
     static func soap(_ gw: UPnPGateway, action: String, args: [String: String] = [:]) async throws -> [String: String] {
         let body = args.map { "<\($0.key)>\($0.value)</\($0.key)>" }.joined()
@@ -173,15 +155,15 @@ public enum UPnPAudit {
         req.setValue("text/xml; charset=\"utf-8\"", forHTTPHeaderField: "Content-Type")
         req.setValue("\"\(gw.serviceType)#\(action)\"", forHTTPHeaderField: "SOAPAction")
         req.httpBody = Data(envelope.utf8)
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await session.data(for: req)
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw ToolError.badOutput(tool: "UPnP", why: "\(action) refused") }
         return soapValues(data)
     }
 
     /// Full read-only audit: discovery → description → external IP → every port mapping (capped at 128).
-    public static func run(labels: [String: String] = [:]) async -> [Finding] {
-        guard let loc = await discover(),
-              let (desc, _) = try? await URLSession.shared.data(from: loc),
+    public static func run(gateway router: String?, labels: [String: String] = [:]) async -> [Finding] {
+        guard let loc = await discover(gateway: router),
+              let (desc, _) = try? await session.data(from: loc),
               let gw = gateway(fromDescription: desc, location: loc) else { return [] }
         let external = try? await soap(gw, action: "GetExternalIPAddress")["NewExternalIPAddress"]
         var maps: [PortMapping] = []

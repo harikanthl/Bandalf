@@ -21,14 +21,18 @@ public struct Digest: Codable, Sendable, Hashable, Identifiable {
         public var securityHeadline: String
         public var securityNeedsAction: Bool
         public var alertsYesterday: Int
+        /// Outages that started yesterday.
+        public var outagesYesterday: [Outage] = []
 
         public init(day: Date, yesterday: ByteCounters, topDevices: [(name: String, bytes: UInt64)], cycleUsed: UInt64,
                     cap: UInt64?, projected: UInt64, capReachedAt: Date?, daysLeft: Int, newDevices: [String],
-                    untrustedDevices: Int, securityHeadline: String, securityNeedsAction: Bool, alertsYesterday: Int) {
+                    untrustedDevices: Int, securityHeadline: String, securityNeedsAction: Bool, alertsYesterday: Int,
+                    outagesYesterday: [Outage] = []) {
             self.day = day; self.yesterday = yesterday; self.topDevices = topDevices; self.cycleUsed = cycleUsed
             self.cap = cap; self.projected = projected; self.capReachedAt = capReachedAt; self.daysLeft = daysLeft
             self.newDevices = newDevices; self.untrustedDevices = untrustedDevices; self.securityHeadline = securityHeadline
             self.securityNeedsAction = securityNeedsAction; self.alertsYesterday = alertsYesterday
+            self.outagesYesterday = outagesYesterday
         }
     }
 
@@ -82,6 +86,12 @@ public struct Digest: Codable, Sendable, Hashable, Identifiable {
             points.append("\(i.untrustedDevices) device\(i.untrustedDevices == 1 ? " isn't" : "s aren't") marked as yours yet.")
         }
         points.append("Security: \(i.securityHeadline).")
+        if !i.outagesYesterday.isEmpty {
+            let minutes = Int((i.outagesYesterday.compactMap(\.duration).reduce(0, +) / 60).rounded())
+            let provider = i.outagesYesterday.filter { $0.cause == .internet }.count
+            let side = provider == i.outagesYesterday.count ? " (provider side)" : provider == 0 ? " (router side)" : ""
+            points.append("The internet was down \(i.outagesYesterday.count) time\(i.outagesYesterday.count == 1 ? "" : "s") yesterday, \(minutes) min in total\(side).")
+        }
         if i.alertsYesterday > 0 {
             points.append("\(i.alertsYesterday) alert\(i.alertsYesterday == 1 ? "" : "s") yesterday.")
         }

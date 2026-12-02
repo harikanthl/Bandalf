@@ -84,6 +84,14 @@ public final class BandalfStore: Sendable {
             }
             try db.create(index: "finding_open", on: "finding", columns: ["resolvedAt", "severity"])
         }
+        // v2: findings remember the check that produced them, so a check resolves only its own findings (several
+        // checks share a source: the router's password, Wi-Fi, DNS, ARP, DHCP and exposure checks are all `.router`).
+        m.registerMigration("v2-finding-tool") { db in
+            try db.alter(table: "finding") { t in t.add(column: "tool", .text) }
+            try db.execute(sql: """
+                UPDATE finding SET tool = (SELECT scan.tool FROM scan WHERE scan.id = finding.lastScan) WHERE tool IS NULL
+                """)
+        }
         return m
     }
 
@@ -104,15 +112,20 @@ public final class BandalfStore: Sendable {
                 row.isWired = obs.isWired
                 row.lastSeen = now
                 if let reading = obs.reading {
+                    let previousAt = row.lastReading?.at
                     let delta = UsageMath.delta(from: row.lastReading, to: reading)
                     deltas[obs.id] = delta
                     row.lastReading = reading
                     try row.save(db)
                     if delta.total > 0 {
-                        try db.execute(sql: """
-                            INSERT INTO usage (mac, bucket, down, up) VALUES (?, ?, ?, ?)
-                            ON CONFLICT(mac, bucket) DO UPDATE SET down = down + excluded.down, up = up + excluded.up
-                            """, arguments: [obs.id.mac, bucket, Int64(clamping: delta.download), Int64(clamping: delta.upload)])
+                        // After a gap (sleep, app closed), the usage happened across it: spread it evenly over the
+                        // buckets it covers (up to a week) instead of piling it into this one.
+                        for (b, part) in Self.spread(delta, from: previousAt, to: now, bucket: bucket) {
+                            try db.execute(sql: """
+                                INSERT INTO usage (mac, bucket, down, up) VALUES (?, ?, ?, ?)
+                                ON CONFLICT(mac, bucket) DO UPDATE SET down = down + excluded.down, up = up + excluded.up
+                                """, arguments: [obs.id.mac, b, Int64(clamping: part.download), Int64(clamping: part.upload)])
+                        }
                     }
                 } else {
                     try row.save(db)
@@ -171,6 +184,47 @@ public final class BandalfStore: Sendable {
         return (0..<count).map { i in (Date(timeIntervalSince1970: TimeInterval(lo + i * stepS)), bySlot[i] ?? .zero) }
     }
 
+    /// Splits a delta over the 5-minute buckets between the previous reading and now. Integer division with the
+    /// remainder in the last bucket, so the parts add up exactly.
+    static func spread(_ delta: ByteCounters, from previous: Date?, to now: Date, bucket: Int64) -> [(Int64, ByteCounters)] {
+        guard let previous else { return [(bucket, delta)] }
+        let first = Int64(max(previous.timeIntervalSince1970, now.timeIntervalSince1970 - 7 * 86_400)) / bucketSeconds * bucketSeconds + bucketSeconds
+        let n = max(1, (bucket - first) / bucketSeconds + 1)
+        guard n > 1 else { return [(bucket, delta)] }
+        let d = delta.download / UInt64(n), u = delta.upload / UInt64(n)
+        return (0..<n).map { i in
+            let last = i == n - 1
+            return (first + i * bucketSeconds,
+                    ByteCounters(download: last ? delta.download - d * UInt64(n - 1) : d, upload: last ? delta.upload - u * UInt64(n - 1) : u))
+        }
+    }
+
+    /// Usage per calendar day (local midnight to midnight, so daylight-saving days are 23 or 25 hours).
+    public func dailySeries(in interval: DateInterval, device: DeviceID? = nil, calendar: Calendar = .current) throws -> [(start: Date, bytes: ByteCounters)] {
+        let (lo, hi) = Self.bounds(interval)
+        let rows = try db.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT bucket, SUM(down) AS d, SUM(up) AS u FROM usage
+                WHERE bucket >= ? AND bucket < ? \(device == nil ? "" : "AND mac = ?")
+                GROUP BY bucket
+                """, arguments: StatementArguments([lo, hi] + (device.map { [$0.mac] } ?? [])))
+        }
+        var byDay: [Date: ByteCounters] = [:]
+        for r in rows {
+            let day = calendar.startOfDay(for: Date(timeIntervalSince1970: TimeInterval(r["bucket"] as Int64)))
+            byDay[day, default: .zero] = byDay[day, default: .zero]
+                + ByteCounters(download: UInt64(max(0, r["d"] as Int64? ?? 0)), upload: UInt64(max(0, r["u"] as Int64? ?? 0)))
+        }
+        var out: [(Date, ByteCounters)] = []
+        var day = calendar.startOfDay(for: interval.start)
+        while day < interval.end {
+            out.append((day, byDay[day] ?? .zero))
+            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+        return out
+    }
+
     static func bounds(_ i: DateInterval) -> (Int64, Int64) {
         (Int64(i.start.timeIntervalSince1970), Int64(i.end.timeIntervalSince1970))
     }
@@ -216,9 +270,13 @@ public final class BandalfStore: Sendable {
                            at now: Date = .now) throws -> Set<String> {
         try db.write { db in
             var fresh = Set<String>()
+            guard let tool = try String.fetchOne(db, sql: "SELECT tool FROM scan WHERE id = ?", arguments: [scanID]) else {
+                throw DatabaseError(message: "unknown scan \(scanID)")
+            }
             for f in findings {
                 let existing = try FindingRow.fetchOne(db, key: f.id)
                 var row = FindingRow(f, firstSeen: existing?.firstSeen ?? now, lastSeen: now, scan: scanID)
+                row.tool = tool
                 if existing == nil || existing?.resolvedAt != nil { fresh.insert(f.id) }
                 row.resolvedAt = nil
                 try row.save(db)
@@ -226,9 +284,10 @@ public final class BandalfStore: Sendable {
             if error == nil {
                 let seen = findings.map(\.id)
                 try db.execute(sql: """
-                    UPDATE finding SET resolvedAt = ? WHERE source = ? AND resolvedAt IS NULL
+                    UPDATE finding SET resolvedAt = ? WHERE resolvedAt IS NULL
+                    AND (tool = ? OR (tool IS NULL AND source = ?))
                     AND id NOT IN (SELECT value FROM json_each(?))
-                    """, arguments: [now, source.rawValue, String(data: try JSONEncoder().encode(seen), encoding: .utf8)!])
+                    """, arguments: [now, tool, source.rawValue, String(decoding: try JSONEncoder().encode(seen), as: UTF8.self)])
             }
             try db.execute(sql: "UPDATE scan SET finishedAt = ?, findingCount = ?, error = ? WHERE id = ?",
                            arguments: [now, findings.count, error, scanID])
@@ -337,6 +396,8 @@ struct FindingRow: Codable, FetchableRecord, PersistableRecord {
     var lastSeen: Date
     var resolvedAt: Date?
     var lastScan: Int64?
+    /// The check that produced it (`scan.tool`); nil only for rows from before v2 that no scan names.
+    var tool: String?
 
     init(_ f: Finding, firstSeen: Date, lastSeen: Date, scan: Int64) {
         id = f.id; source = f.source.rawValue; rule = f.rule; severity = f.severity.rawValue

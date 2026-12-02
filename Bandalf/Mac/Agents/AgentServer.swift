@@ -162,9 +162,9 @@ final class AgentServer {
             return .json(["error": "forbidden origin"], status: 403)
         }
         let token = Self.token
-        if request.path.hasSuffix("/\(token)") {
+        if request.path.count > token.count, Self.constantTimeEqual(String(request.path.suffix(token.count + 1)), "/\(token)") {
             request.path = String(request.path.dropLast(token.count + 1))
-        } else if request.headers["authorization"] != "Bearer \(token)" {
+        } else if !Self.constantTimeEqual(request.headers["authorization"] ?? "", "Bearer \(token)") {
             return .json(["error": "Bandalf needs its passcode: copy the address from Bandalf › Settings › AI assistants (…/mcp/<passcode>), or send it as a Bearer header"],
                          status: 401)
         }
@@ -204,7 +204,15 @@ final class AgentServer {
         guard path == "/mcp" || path == "/mcp/" else { return .json(["error": "not found"], status: 404) }
         guard method == "POST" else { return HTTPResponse(status: 405, contentType: "text/plain", body: Data("Method Not Allowed".utf8)) }
         let request = HTTPRequest(method: "POST", path: "/mcp", headers: headers, body: body)
-        return await handleMCP(request, client: client, allowed: allowed)
+        return await handleMCP(request, client: client, allowed: allowed, clientIsVerified: true)
+    }
+
+    /// Compares without stopping at the first difference, so timing doesn't reveal how much of a guess was right.
+    nonisolated static func constantTimeEqual(_ a: String, _ b: String) -> Bool {
+        let x = Array(a.utf8), y = Array(b.utf8)
+        var diff = UInt8(x.count == y.count ? 0 : 1)
+        for i in 0..<max(x.count, y.count) { diff |= (i < x.count ? x[i] : 0) ^ (i < y.count ? y[i] : 0) }
+        return diff == 0
     }
 
     private func call(_ name: String, _ args: [String: Any], client: String) async -> ToolResult {
@@ -219,7 +227,9 @@ final class AgentServer {
 
     // MARK: MCP (JSON-RPC 2.0)
 
-    private func handleMCP(_ request: HTTPRequest, client: String, allowed: Set<String>? = nil) async -> HTTPResponse {
+    /// - clientIsVerified: the name came from the relay's OAuth (remote calls); the caller's own `clientInfo` claim is
+    ///   then ignored, so the approval window can't be made to show a name of the caller's choosing.
+    private func handleMCP(_ request: HTTPRequest, client: String, allowed: Set<String>? = nil, clientIsVerified: Bool = false) async -> HTTPResponse {
         guard let message = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any],
               let method = message["method"] as? String else {
             return .json(Self.rpcError(id: nil, code: -32700, message: "Parse error"), status: 400)
@@ -265,7 +275,7 @@ final class AgentServer {
             if let allowed, !allowed.contains(name) {
                 return .json(Self.rpcResult(id: id, ["content": [["type": "text", "text": "The tool \"\(name)\" isn't available to remote assistants. The owner can allow it in Bandalf › Settings › Remote access."]], "isError": true]))
             }
-            let named = (meta["io.modelcontextprotocol/clientInfo"] as? [String: Any])?["name"] as? String
+            let named = clientIsVerified ? nil : (meta["io.modelcontextprotocol/clientInfo"] as? [String: Any])?["name"] as? String
             let result = await call(name, args, client: named.map { String($0.prefix(40)) } ?? client)
             return .json(Self.rpcResult(id: id, ["content": result.mcpContent, "isError": !result.ok]))
         default:

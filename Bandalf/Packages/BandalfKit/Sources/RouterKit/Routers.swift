@@ -112,22 +112,45 @@ public enum RouterFactory {
 // MARK: - HTTP for adapters
 
 /// One URLSession per adapter: no shared cookies or cache, certificate pinning for self-signed HTTPS (trust on first
-/// use, then exactly that certificate), and HTTP Basic/Digest answered from the router login when asked.
+/// use, then exactly that certificate), HTTP Basic/Digest answered with the router login only for the router itself,
+/// and redirects followed only within the router.
 public final class RouterHTTP: NSObject, URLSessionTaskDelegate, Sendable {
     public let pinnedFingerprint: String?
+    /// The router's host. When set, redirects elsewhere are refused and credentials are offered only to it.
+    public let host: String?
     private let observed = Mutex<String?>(nil)
     private let credential = Mutex<URLCredential?>(nil)
     private let cookies = HTTPCookieStorage()
     public nonisolated(unsafe) private(set) var session: URLSession!
 
-    public init(pinnedFingerprint: String?, timeout: TimeInterval = 10) {
+    public init(pinnedFingerprint: String?, timeout: TimeInterval = 10, host: String? = nil) {
         self.pinnedFingerprint = pinnedFingerprint?.lowercased()
+        self.host = host.map { Self.bareHost($0) }
         super.init()
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeout
         config.urlCache = nil
         config.httpCookieStorage = cookies
-        session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        // A session retains its delegate until invalidated: give it a weak proxy so this object can go away, and
+        // invalidate the session when it does.
+        session = URLSession(configuration: config, delegate: WeakDelegate(self), delegateQueue: nil)
+    }
+
+    deinit { session.finishTasksAndInvalidate() }
+
+    private final class WeakDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        weak var owner: RouterHTTP?
+        init(_ owner: RouterHTTP) { self.owner = owner }
+        func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge)
+            async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+            guard let owner else { return (.cancelAuthenticationChallenge, nil) }
+            return await owner.urlSession(session, task: task, didReceive: challenge)
+        }
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? {
+            guard let owner else { return nil }
+            return await owner.urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: request)
+        }
     }
 
     public var lastSeenFingerprint: String? { observed.withLock { $0 } }
@@ -149,10 +172,24 @@ public final class RouterHTTP: NSObject, URLSessionTaskDelegate, Sendable {
             return (.useCredential, URLCredential(trust: trust))
         }
         if method == NSURLAuthenticationMethodHTTPDigest || method == NSURLAuthenticationMethodHTTPBasic {
-            guard challenge.previousFailureCount == 0, let c = credential.withLock({ $0 }) else { return (.rejectProtectionSpace, nil) }
+            guard challenge.previousFailureCount == 0, let c = credential.withLock({ $0 }),
+                  host == nil || challenge.protectionSpace.host.lowercased() == host else { return (.rejectProtectionSpace, nil) }
             return (.useCredential, c)
         }
         return (.performDefaultHandling, nil)
+    }
+
+    /// Redirects stay on the router: anything else is not followed (the 3xx is returned as is).
+    public func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                           newRequest request: URLRequest) async -> URLRequest? {
+        guard let host else { return request }
+        return request.url?.host()?.lowercased() == host ? request : nil
+    }
+
+    /// "192.168.1.1", "http://192.168.1.1:8080" or "router.lan:443" → the host name alone.
+    public static func bareHost(_ raw: String) -> String {
+        let withScheme = raw.contains("://") ? raw : "http://\(raw)"
+        return (URLComponents(string: withScheme)?.host ?? raw).lowercased()
     }
 
     /// A request, its body and status; network failures become `RouterError.unreachable`.
@@ -164,8 +201,11 @@ public final class RouterHTTP: NSObject, URLSessionTaskDelegate, Sendable {
             return (data, http)
         } catch let e as RouterError {
             throw e
-        } catch let e as URLError where e.code == .cancelled || e.code == .serverCertificateUntrusted {
+        } catch let e as URLError where e.code == .serverCertificateUntrusted
+                    || (e.code == .cancelled && pinnedFingerprint != nil && lastSeenFingerprint != pinnedFingerprint) {
             throw RouterError.untrustedCertificate(fingerprint: lastSeenFingerprint ?? "unknown")
+        } catch let e as URLError where e.code == .cancelled {
+            throw CancellationError()
         } catch {
             throw RouterError.unreachable(error.localizedDescription)
         }

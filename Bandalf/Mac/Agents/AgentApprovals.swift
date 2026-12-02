@@ -24,14 +24,22 @@ final class AgentApprovals {
     }
 
     private(set) var queue: [Request] = []
+    /// When the request on screen last changed: the buttons wait a moment after, so a double-click meant for one
+    /// request can't approve the next.
+    private(set) var shownSince = Date.distantPast
     @ObservationIgnored private var waiting: [UUID: CheckedContinuation<Bool, Never>] = [:]
-    @ObservationIgnored var timeout: Duration = .seconds(120)
+    /// Under the relay's 120-second request limit, so a remote assistant never gets a timeout for something that
+    /// could still be approved (and then retry it).
+    @ObservationIgnored var timeout: Duration = .seconds(100)
     @ObservationIgnored private var panel: NSPanel?
 
     func ask(tool: AgentTool, args: [String: Any], client: String) async -> Bool {
+        // One pending request per client: a second one while the first waits is refused, not stacked behind it.
+        if queue.contains(where: { $0.client == client }) { return false }
         let timeout = timeout
         let request = Request(tool: tool.name, title: tool.title, detail: Self.describe(args), client: client,
                               expires: .now.addingTimeInterval(Double(timeout.components.seconds)))
+        if queue.isEmpty { shownSince = .now }
         queue.append(request)
         present()
         let timer = Task { [weak self] in
@@ -39,16 +47,26 @@ final class AgentApprovals {
             guard !Task.isCancelled else { return }
             self?.answer(request.id, allow: false)
         }
-        let allowed = await withCheckedContinuation { waiting[request.id] = $0 }
+        // If the caller goes away (the relay or the client cancelled), the request leaves the screen and is a no.
+        let allowed = await withTaskCancellationHandler {
+            await withCheckedContinuation { waiting[request.id] = $0 }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.answer(request.id, allow: false) }
+        }
         timer.cancel()
-        return allowed
+        return allowed && !Task.isCancelled
     }
 
     func answer(_ id: UUID, allow: Bool) {
+        let wasShown = queue.first?.id == id
         queue.removeAll { $0.id == id }
+        if wasShown { shownSince = .now }
         waiting.removeValue(forKey: id)?.resume(returning: allow)
         present()
     }
+
+    /// The buttons work once the request has been on screen for a moment.
+    var buttonsReady: Bool { Date().timeIntervalSince(shownSince) > 1 }
 
     /// The arguments as "key: value" lines (no internals, nothing hidden).
     static func describe(_ args: [String: Any]) -> String {
@@ -113,8 +131,11 @@ private struct AgentApprovalView: View {
                     // No default button: Return must never say yes for the person.
                     Button("Don’t Allow") { approvals.answer(request.id, allow: false) }
                         .buttonStyle(ChipButtonStyle()).keyboardShortcut(.cancelAction)
-                    Button("Allow") { approvals.answer(request.id, allow: true) }
-                        .buttonStyle(ChipButtonStyle(prominent: true))
+                    TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                        Button("Allow") { if approvals.buttonsReady { approvals.answer(request.id, allow: true) } }
+                            .buttonStyle(ChipButtonStyle(prominent: true))
+                            .disabled(!approvals.buttonsReady)
+                    }
                 }
             }
             .padding(20)

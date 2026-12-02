@@ -3,6 +3,8 @@
 <plist version="1.0">
 <dict>
 	<!-- Must match Discovery/BonjourScan.serviceTypes (macOS local-network privacy). Other keys come from build settings. -->
+	<key>NSLocationUsageDescription</key>
+	<string>macOS shares the Wi-Fi network's name only with apps that have Location access. Bandalf uses it to spot look-alike "evil twin" networks; your location itself is never read or stored.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_airplay._tcp</string>

@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		8EBD1350C7AD7C6E08ED4512 /* RecipesCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3328FE06F97039D5BB39A2DF /* RecipesCard.swift */; };
+		9F839B41A38EB831D9D1E47C /* HealthPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B18FB155DC4A56E8A18E2E28 /* HealthPage.swift */; };
+		D925265E3B8EBFB0CC840CFC /* HealthCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 942DF92D1BFE3F4A7BDA28B3 /* HealthCenter.swift */; };
 		6CBAA05C8A32E98C9F91C148 /* RouterLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = F28A190E3F66B8641E1DB227 /* RouterLab.swift */; };
 		22E74FF49BD794654D3EA13E /* RemoteAccessViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE3D80E5156442D4A83CA201 /* RemoteAccessViews.swift */; };
 		67815717988E4608FE6783D0 /* RemoteAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 648C3B66E3CE64A9099B2EF7 /* RemoteAccess.swift */; };
@@ -52,6 +55,9 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		3328FE06F97039D5BB39A2DF /* RecipesCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecipesCard.swift; sourceTree = "<group>"; };
+		B18FB155DC4A56E8A18E2E28 /* HealthPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthPage.swift; sourceTree = "<group>"; };
+		942DF92D1BFE3F4A7BDA28B3 /* HealthCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthCenter.swift; sourceTree = "<group>"; };
 		F28A190E3F66B8641E1DB227 /* RouterLab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouterLab.swift; sourceTree = "<group>"; };
 		AE3D80E5156442D4A83CA201 /* RemoteAccessViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteAccessViews.swift; sourceTree = "<group>"; };
 		648C3B66E3CE64A9099B2EF7 /* RemoteAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteAccess.swift; sourceTree = "<group>"; };
@@ -133,6 +139,7 @@
 				45CAB55EB049F9CC96A3D49B /* AlertCenter.swift */,
 				A6E757E79F5256BB5C3A31F0 /* Monitor.swift */,
 				DF5585409CCF4B7E2394C89D /* SecurityCenter.swift */,
+				942DF92D1BFE3F4A7BDA28B3 /* HealthCenter.swift */,
 				DE99CD37B47332C2F9FFBB46 /* DigestCenter.swift */,
 			);
 			path = Model;
@@ -202,6 +209,8 @@
 			children = (
 				5294BA25A5C7106513D3C868 /* AssistantsSettings.swift */,
 				66744998AE60E829075B3B63 /* ChatPage.swift */,
+				3328FE06F97039D5BB39A2DF /* RecipesCard.swift */,
+				B18FB155DC4A56E8A18E2E28 /* HealthPage.swift */,
 				AE3D80E5156442D4A83CA201 /* RemoteAccessViews.swift */,
 				C0B436FA62D11C9D5E2317AA /* DigestViews.swift */,
 				294EF5583E39ED243FCCA206 /* UsageInsights.swift */,
@@ -356,6 +365,8 @@
 				0DB0D9EA0D7580F1C11CE8DA /* AlertCenter.swift in Sources */,
 				8B26883B5193541B275A4382 /* AssistantsSettings.swift in Sources */,
 				5CEB3FD0FBB4EBE3CFE410F1 /* ChatPage.swift in Sources */,
+				8EBD1350C7AD7C6E08ED4512 /* RecipesCard.swift in Sources */,
+				9F839B41A38EB831D9D1E47C /* HealthPage.swift in Sources */,
 				22E74FF49BD794654D3EA13E /* RemoteAccessViews.swift in Sources */,
 				8D731A7ADD38E0C57407FA34 /* DigestViews.swift in Sources */,
 				D8BC74D753D4F9F3F3AE0EBB /* UsageInsights.swift in Sources */,
@@ -371,6 +382,7 @@
 				D669DE43AB64B49018C33B80 /* NetworkMap.swift in Sources */,
 				E9037AC2163794207BBF52D5 /* QuotaRing.swift in Sources */,
 				71E415204A1EA6B0AC757CA2 /* SecurityCenter.swift in Sources */,
+				D925265E3B8EBFB0CC840CFC /* HealthCenter.swift in Sources */,
 				C73BA4BCE156F2678115881C /* DigestCenter.swift in Sources */,
 				587C9BF92CCD63A64FA35EB9 /* SecurityViews.swift in Sources */,
 				C6DCA48816A5FFA4BCF9E55B /* Services.swift in Sources */,

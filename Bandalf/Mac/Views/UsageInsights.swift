@@ -14,11 +14,12 @@
 
 import AppKit
 import BandalfCore
+import BandalfStore
 import Charts
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum ChartInk {
+nonisolated enum ChartInk {
     static let down = Color(hex: 0x8472F0)
     static let up = Color(hex: 0x22A6CC)
     static let budget = Color(hex: 0xF2F3F8).opacity(0.45)
@@ -29,7 +30,7 @@ enum ChartInk {
 }
 
 struct UsagePage: View {
-    enum Range: String, CaseIterable, Identifiable {
+    nonisolated enum Range: String, CaseIterable, Identifiable, Sendable {
         case day = "24 hours", week = "7 days", month = "30 days", cycle = "This cycle"
         var id: String { rawValue }
     }
@@ -75,7 +76,9 @@ struct UsagePage: View {
         #endif
         }
         .task(id: "\(range.rawValue)|\(device?.mac ?? "all")|\(monitor.lastUpdate?.timeIntervalSince1970 ?? 0)") {
-            data = InsightData.load(monitor: monitor, range: range, device: device)
+            // The queries run off the main thread; only the inputs are read here.
+            let inputs = InsightData.Inputs(monitor: monitor, range: range, device: device)
+            data = await Task.detached(priority: .userInitiated) { InsightData.load(inputs) }.value
         }
     }
 
@@ -134,7 +137,7 @@ func legendDot(_ color: Color, _ text: String) -> some View {
 
 // MARK: - Data
 
-struct InsightData {
+nonisolated struct InsightData: Sendable {
     struct DeviceTotal: Identifiable {
         let id: DeviceID
         let name: String
@@ -179,8 +182,28 @@ struct InsightData {
 
     static func gb(_ b: UInt64) -> Double { Double(b) / 1_000_000_000 }
 
-    @MainActor
-    static func load(monitor: Monitor, range: UsagePage.Range, device: DeviceID?) -> InsightData {
+    /// What the loader needs from the monitor, copied on the main actor.
+    struct Inputs: Sendable {
+        let store: BandalfStore
+        let rows: [Monitor.Row]
+        let cyclePeriod: DateInterval
+        let capBytes: UInt64?
+        let forecast: Forecast
+        let todayTotal: ByteCounters
+        let cycleTotal: ByteCounters
+        let range: UsagePage.Range
+        let device: DeviceID?
+
+        @MainActor init(monitor: Monitor, range: UsagePage.Range, device: DeviceID?) {
+            store = monitor.store; rows = monitor.rows; cyclePeriod = monitor.cyclePeriod
+            capBytes = monitor.config.cycle.capBytes; forecast = monitor.forecast
+            todayTotal = monitor.todayTotal; cycleTotal = monitor.cycleTotal
+            self.range = range; self.device = device
+        }
+    }
+
+    static func load(_ i: Inputs) -> InsightData {
+        let range = i.range, device = i.device
         var d = InsightData()
         let cal = Calendar.current
         let now = Date.now
@@ -195,18 +218,18 @@ struct InsightData {
             let end = cal.startOfDay(for: now).addingTimeInterval(86_400)
             interval = DateInterval(start: end.addingTimeInterval(-days * 86_400), end: end); step = 86_400
         case .cycle:
-            interval = monitor.cyclePeriod; step = 86_400
+            interval = i.cyclePeriod; step = 86_400
         }
-        d.traffic = monitor.series(in: interval, step: step, device: device)
+        d.traffic = Monitor.series(i.store, in: interval, step: step, device: device)
 
         // Colours by this cycle's ranking: stable across ranges and charts.
-        let cycleRank = monitor.rows.filter(\.isMeasured).sorted { $0.cycle.total > $1.cycle.total }.map(\.id)
+        let cycleRank = i.rows.filter(\.isMeasured).sorted { $0.cycle.total > $1.cycle.total }.map(\.id)
         func color(_ id: DeviceID) -> Color {
             cycleRank.firstIndex(of: id).flatMap { $0 < ChartInk.series.count ? ChartInk.series[$0] : nil } ?? ChartInk.other
         }
 
-        let usage = (try? monitor.store.usageByDevice(in: interval)) ?? [:]
-        d.ranking = monitor.rows.compactMap { r in
+        let usage = (try? i.store.usageByDevice(in: interval)) ?? [:]
+        d.ranking = i.rows.compactMap { r in
             guard let b = usage[r.id], b.total > 0 else { return nil }
             return DeviceTotal(id: r.id, name: r.name, kind: r.profile?.kind ?? .unknown, maker: r.profile?.vendor.map(DeviceClassifier.shortVendor),
                                bytes: b, color: color(r.id))
@@ -215,12 +238,12 @@ struct InsightData {
 
         // Devices over time: the coloured ones individually, everything else as Other.
         let named = cycleRank.prefix(ChartInk.series.count).filter { usage[$0, default: .zero].total > 0 }
-        let names = Dictionary(uniqueKeysWithValues: monitor.rows.map { ($0.id, $0.name) })
+        let names = Dictionary(i.rows.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         var otherByStart: [Date: Double] = [:]
-        let household = monitor.series(in: interval, step: step)
+        let household = Monitor.series(i.store, in: interval, step: step)
         var namedByStart: [Date: Double] = [:]
         for id in named {
-            for p in monitor.series(in: interval, step: step, device: id) {
+            for p in Monitor.series(i.store, in: interval, step: step, device: id) {
                 let gb = gb(p.bytes.total)
                 d.deviceSeries.append(DevicePoint(start: p.start, series: names[id] ?? id.mac, gb: gb))
                 namedByStart[p.start, default: 0] += gb
@@ -234,12 +257,12 @@ struct InsightData {
         d.seriesColors = named.map(color) + (d.seriesOrder.last == "Other" ? [ChartInk.other] : [])
 
         // Plan burn-up.
-        d.cycle = monitor.cyclePeriod
-        d.capGB = monitor.config.cycle.capBytes.map(gb)
-        d.forecast = monitor.forecast
-        d.projectedGB = gb(monitor.forecast.projectedTotal)
+        d.cycle = i.cyclePeriod
+        d.capGB = i.capBytes.map(gb)
+        d.forecast = i.forecast
+        d.projectedGB = gb(i.forecast.projectedTotal)
         var running = 0.0
-        for p in monitor.series(in: DateInterval(start: d.cycle.start, end: min(now, d.cycle.end)), step: 86_400) {
+        for p in Monitor.series(i.store, in: DateInterval(start: d.cycle.start, end: min(now, d.cycle.end)), step: 86_400) {
             running += gb(p.bytes.total)
             d.cumulative.append(DayPoint(day: p.start, usedGB: running))
         }
@@ -247,7 +270,7 @@ struct InsightData {
         // Heatmap: four weeks of hours, folded by weekday and hour (average per occurrence).
         let heatEnd = cal.dateInterval(of: .hour, for: now)!.end
         var sums: [Int: (Double, Int)] = [:]
-        for p in monitor.series(in: DateInterval(start: heatEnd.addingTimeInterval(-28 * 86_400), end: heatEnd), step: 3_600, device: device) {
+        for p in Monitor.series(i.store, in: DateInterval(start: heatEnd.addingTimeInterval(-28 * 86_400), end: heatEnd), step: 3_600, device: device) {
             let key = cal.component(.weekday, from: p.start) * 100 + cal.component(.hour, from: p.start)
             let (s, n) = sums[key] ?? (0, 0)
             sums[key] = (s + gb(p.bytes.total), n + 1)
@@ -265,8 +288,8 @@ struct InsightData {
         for r in d.ranking { kinds[r.kind, default: 0] += gb(r.bytes.total) }
         d.byKind = kinds.map { ($0.key, $0.value) }.sorted { $0.gb > $1.gb }
 
-        d.todayGB = gb(monitor.todayTotal.total)
-        d.cycleGB = gb(monitor.cycleTotal.total)
+        d.todayGB = gb(i.todayTotal.total)
+        d.cycleGB = gb(i.cycleTotal.total)
         let daysIn = max(1, now.timeIntervalSince(d.cycle.start) / 86_400)
         d.avgPerDayGB = d.cycleGB / daysIn
         return d

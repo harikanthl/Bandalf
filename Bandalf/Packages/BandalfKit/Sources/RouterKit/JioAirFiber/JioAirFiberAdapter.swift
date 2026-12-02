@@ -36,6 +36,9 @@ public actor JioAirFiberAdapter: RouterAdapter {
         session = URLSession(configuration: config, delegate: trust, delegateQueue: nil)
     }
 
+    /// A URLSession lives until it's invalidated; without this every reconnect would leak one.
+    deinit { session.finishTasksAndInvalidate() }
+
     /// The router certificate fingerprint seen on the last connection (show it to the user to pin on first setup).
     public nonisolated var certificateFingerprint: String? { trust.lastSeenFingerprint }
 
@@ -164,8 +167,12 @@ public actor JioAirFiberAdapter: RouterAdapter {
         let response: URLResponse
         do {
             (data, response) = try await session.data(for: request)
-        } catch let error as URLError where error.code == .cancelled || error.code == .serverCertificateUntrusted {
+        } catch let error as URLError where error.code == .serverCertificateUntrusted
+                    || (error.code == .cancelled && trust.pinnedFingerprint != nil && trust.lastSeenFingerprint != trust.pinnedFingerprint) {
+            // The pinning delegate cancels the handshake when the certificate differs from the pinned one.
             throw RouterError.untrustedCertificate(fingerprint: trust.lastSeenFingerprint ?? "unknown")
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
         } catch {
             throw RouterError.unreachable(error.localizedDescription)
         }

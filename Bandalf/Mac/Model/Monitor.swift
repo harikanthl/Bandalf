@@ -17,7 +17,7 @@ final class Monitor {
         case failed(String)
     }
 
-    struct Row: Identifiable, Equatable {
+    nonisolated struct Row: Identifiable, Equatable, Sendable {
         let id: DeviceID
         let name: String
         let ipv4: String?
@@ -124,6 +124,7 @@ final class Monitor {
         refreshViews()
     }
 
+    /// Poll now, or join the poll already running (two at once would log in twice and log each other out).
     func refreshNow() { Task { await poll() } }
 
     private func start() {
@@ -133,13 +134,24 @@ final class Monitor {
         phase = .connecting
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.poll()
+                guard let self else { return }
+                await self.poll()
                 try? await Task.sleep(for: Monitor.pollInterval)
             }
         }
     }
 
+    @ObservationIgnored private var pollInFlight: Task<Void, Never>?
+
     private func poll() async {
+        if let pollInFlight { return await pollInFlight.value }
+        let task = Task { await self.pollOnce() }
+        pollInFlight = task
+        await task.value
+        pollInFlight = nil
+    }
+
+    private func pollOnce() async {
         guard let adapter else { return }
         do {
             let snap = try await adapter.snapshot()
@@ -150,13 +162,16 @@ final class Monitor {
                 DeviceObservation(id: $0.id, hostname: $0.hostname, ipv4: $0.ipv4, isWired: $0.medium == .wired, reading: $0.reading)
             }
             let deltas = try store.recordPoll(observations, at: snap.takenAt)
+            // After a long gap (sleep, app closed) the usage is spread over the gap; it isn't a spike.
+            let longGap = lastPollAt.map { snap.takenAt.timeIntervalSince($0) > 600 } ?? true
             if let last = lastPollAt {
                 let secs = max(1, snap.takenAt.timeIntervalSince(last))
                 liveRates = deltas.mapValues { (Double($0.download) / secs, Double($0.upload) / secs) }
             }
             lastPollAt = snap.takenAt
             onlineIDs = Set(snap.clients.map(\.id))
-            ipv6ByDevice = Dictionary(uniqueKeysWithValues: snap.clients.map { ($0.id, $0.ipv6) })
+            // One device can appear twice (several IPs behind one MAC: extenders, multi-homed hosts, ARP tricks).
+            ipv6ByDevice = Dictionary(snap.clients.map { ($0.id, $0.ipv6) }, uniquingKeysWith: { $0 + $1 })
             lastUpdate = snap.takenAt
             phase = .live
             refreshViews()
@@ -179,12 +194,14 @@ final class Monitor {
             } else if lastDiscovery.map({ Date().timeIntervalSince($0) > Self.discoveryInterval }) ?? true {
                 Task { await discover() }
             }
-            var names = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.name) })
+            var names = Dictionary(rows.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
             for id in newDevices {
                 if let summary = profiles[id]?.summary { names[id] = "\(names[id] ?? id.mac) (\(summary))" }
             }
-            alerts.evaluate(newDevices: newDevices, deltas: deltas, names: names,
+            alerts.evaluate(newDevices: newDevices, deltas: longGap ? [:] : deltas, names: names,
                             cycleStart: cyclePeriod.start, cycleUsed: cycleTotal.total, cap: config.cycle.capBytes)
+        } catch is CancellationError {
+            await adapter.logout()   // reconfigured mid-poll: not a failure
         } catch {
             await adapter.logout()
             phase = .failed(String(describing: error))
@@ -203,7 +220,13 @@ final class Monitor {
 
     /// Chart data (household, or one device). Runs a small SQL aggregate; call from `.task`, not from `body`.
     func series(in interval: DateInterval, step: TimeInterval, device: DeviceID? = nil) -> [UsagePoint] {
-        ((try? store.series(in: interval, step: step, device: device)) ?? []).map { UsagePoint(start: $0.start, bytes: $0.bytes) }
+        Self.series(store, in: interval, step: step, device: device)
+    }
+
+    /// Daily steps follow calendar days (so daylight-saving days stay whole); others are fixed-width buckets.
+    nonisolated static func series(_ store: BandalfStore, in interval: DateInterval, step: TimeInterval, device: DeviceID? = nil) -> [UsagePoint] {
+        let raw = step >= 86_400 ? (try? store.dailySeries(in: interval, device: device)) : (try? store.series(in: interval, step: step, device: device))
+        return (raw ?? []).map { UsagePoint(start: $0.start, bytes: $0.bytes) }
     }
 
     /// What the security scan needs: hosts to probe, friendly labels, IPv6 per device.
@@ -229,10 +252,14 @@ final class Monitor {
                 return pw
             },
             lanClients: {
-                NetworkIntegrity.readARP().compactMap { ip, mac in
-                    guard ip != host, let id = DeviceID(mac: mac), !mac.hasPrefix("ff:ff"), !ip.hasPrefix("224."), !ip.hasPrefix("239.") else { return nil }
-                    return ClientSnapshot(id: id, ipv4: ip)
+                // One entry per MAC (a MAC with several IPs keeps the lowest), never the router itself.
+                var byMAC: [DeviceID: String] = [:]
+                for (ip, mac) in NetworkIntegrity.readARP(interface: NetInfo.primaryInterface()) {
+                    guard ip != host, let id = DeviceID(mac: mac), !mac.hasPrefix("ff:ff"), !ip.hasPrefix("224."), !ip.hasPrefix("239.") else { continue }
+                    if let other = byMAC[id], other < ip { continue }
+                    byMAC[id] = ip
                 }
+                return byMAC.map { ClientSnapshot(id: $0.key, ipv4: $0.value) }
             },
             recipe: config.recipeName.flatMap(RecipeStore.load))
         return RouterFactory.make(connection)
@@ -241,8 +268,13 @@ final class Monitor {
     /// Pause or resume a device's internet through the router (approval is the caller's job).
     func setPaused(_ id: DeviceID, paused on: Bool) async throws {
         guard let adapter else { throw RouterError.unreachable("not connected") }
-        try await adapter.setPaused(id, paused: on)
-        await adapter.logout()
+        do {
+            try await adapter.setPaused(id, paused: on)
+            await adapter.logout()
+        } catch {
+            await adapter.logout()   // never leave the admin session open
+            throw error
+        }
         if on { paused.insert(id) } else { paused.remove(id) }
         UserDefaults.standard.set(paused.map(\.mac), forKey: "router.paused")
     }
@@ -258,7 +290,7 @@ final class Monitor {
     private func watchForImpostors() {
         let host = config.host
         Task.detached(priority: .utility) {
-            let fakes = NetworkIntegrity.impostors(table: NetworkIntegrity.readARP(), gateway: host)
+            let fakes = NetworkIntegrity.impostors(table: NetworkIntegrity.readARP(interface: NetInfo.primaryInterface()), gateway: host)
             await MainActor.run {
                 if !fakes.isEmpty, fakes != self.lastImpostors {
                     self.alerts.raise(title: "A device is pretending to be your router",
@@ -332,7 +364,7 @@ final class Monitor {
     }
 }
 
-struct UsagePoint: Identifiable, Equatable {
+nonisolated struct UsagePoint: Identifiable, Equatable, Sendable {
     var id: Date { start }
     let start: Date
     let bytes: ByteCounters

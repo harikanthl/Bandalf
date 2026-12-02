@@ -97,7 +97,7 @@ final class RemoteAccess {
 
     func forget() {
         disconnect()
-        Keychain.setSecret("", for: "relay.agentRoot")
+        Keychain.deleteSecret("relay.agentRoot")
         relayURL = ""
         d.removeObject(forKey: "relay.url")
         state = .notSetUp
@@ -121,6 +121,10 @@ final class RemoteAccess {
         disconnect()
         guard enabled else { state = .off; return }
         guard isSetUp, let key = agentKey, let base = URL(string: relayURL) else { state = .notSetUp; return }
+        #if !DEBUG
+        // The agent key travels in this request: only over TLS.
+        guard base.scheme == "https" else { state = .failed("The relay address must start with https://"); return }
+        #endif
         var comps = URLComponents(url: base.appending(path: "\(Self.service)/connect"), resolvingAgainstBaseURL: false)!
         comps.scheme = comps.scheme == "http" ? "ws" : "wss"
         var request = URLRequest(url: comps.url!)
@@ -142,6 +146,12 @@ final class RemoteAccess {
             }
         }
         Task { await refreshStatus() }
+        // A relay that accepts the socket but never says welcome isn't connected: try again.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            guard let self, self.socket === task, self.state == .connecting else { return }
+            self.dropped("no welcome from the relay")
+        }
     }
 
     func disconnect() {
@@ -175,6 +185,7 @@ final class RemoteAccess {
     }
 
     private func dropped(_ why: String) {
+        socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
         keepalive?.cancel()
         inflight.values.forEach { $0.cancel() }
@@ -293,16 +304,19 @@ final class RemoteAccess {
         }.joined(separator: "-")
     }
 
-    /// OAuth client ids are URLs (CIMD) or opaque ids; name the big ones.
+    /// The relay passes the OAuth client id it verified. Client ID Metadata Documents use the client's own https URL
+    /// as the id, so a well-known host is shown by name; anything else shows its host (or opaque id) as is, never a
+    /// friendlier name it merely contains.
     static func clientName(_ raw: String) -> String {
-        let l = raw.lowercased()
-        if l.hasPrefix("key:") { return "API key \(raw.dropFirst(4).prefix(6))" }
-        if l.contains("claude") || l.contains("anthropic") { return "Claude (remote)" }
-        if l.contains("openai") || l.contains("chatgpt") { return "ChatGPT" }
-        if l.contains("x.ai") || l.contains("grok") { return "Grok" }
-        if l.contains("google") || l.contains("gemini") { return "Gemini" }
-        if l.contains("microsoft") || l.contains("copilot") { return "Copilot" }
-        return raw.isEmpty ? "Remote assistant" : "Remote: \(raw.prefix(30))"
+        if raw.hasPrefix("key:") { return "API key \(raw.dropFirst(4).prefix(6))" }
+        guard let url = URL(string: raw), url.scheme == "https", let host = url.host()?.lowercased() else {
+            return raw.isEmpty ? "Remote assistant" : "Remote client \(raw.prefix(24))"
+        }
+        let known: [String: String] = ["claude.ai": "Claude (claude.ai)", "anthropic.com": "Claude", "chatgpt.com": "ChatGPT",
+                                       "openai.com": "ChatGPT", "x.ai": "Grok", "grok.com": "Grok", "gemini.google.com": "Gemini",
+                                       "copilot.microsoft.com": "Copilot"]
+        for (suffix, name) in known where host == suffix || host.hasSuffix("." + suffix) { return name }
+        return "Remote: \(host)"
     }
 
     static func explain(_ why: String) -> String {

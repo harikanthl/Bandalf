@@ -5,8 +5,8 @@ import Foundation
 /// real lease changes) and list every server that offers an address. More than one server, or one that isn't the
 /// router, can hand out a fake gateway or DNS and sit in the middle of every device's traffic.
 ///
-/// Listening on UDP 68 needs root on macOS, so the app runs this in a short-lived copy of itself with administrator
-/// rights (`Bandalf --dhcp-probe`), which prints JSON and exits.
+/// macOS lets ordinary processes bind UDP 68, so this runs in the app, listening alongside the system's own DHCP
+/// client without disturbing it.
 public enum DHCPProbe {
     public struct Offer: Codable, Sendable, Hashable {
         public var server: String
@@ -88,23 +88,23 @@ public enum DHCPProbe {
             let sent = packet.withUnsafeBytes { buf in withUnsafePointer(to: &dest) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { sendto(fd, buf.baseAddress, buf.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
             } }
-            if sent < 0, ProcessInfo.processInfo.environment["BANDALF_DEBUG"] != nil { print("sendto errno \(errno)") }
+            if sent < 0 { return .failure(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)) }
         }
         var offers: [String: Offer] = [:]
         let deadline = Date().addingTimeInterval(seconds)
         var buf = [UInt8](repeating: 0, count: 1500)
         while Date() < deadline {
             let n = recv(fd, &buf, buf.count, 0)
-            if n > 0, ProcessInfo.processInfo.environment["BANDALF_DEBUG"] != nil { print("got \(n) bytes, op \(buf[0])") }
             if n > 0, let o = parseOffer(Array(buf[0..<n]), xid: xid) { offers[o.server] = o }
         }
         return .success(offers.values.sorted { $0.server < $1.server })
     }
 
-    /// Findings for the offers seen, given the router's address.
-    public static func findings(_ offers: [Offer], router: String) -> [Finding] {
+    /// Findings for the offers seen, given the router's address. nil = inconclusive: the router's own offer never
+    /// arrived, so silence from others proves nothing (a rogue server, if any, is still listed).
+    public static func findings(_ offers: [Offer], router: String) -> [Finding]? {
         let rogue = offers.filter { $0.server != router }
-        guard !rogue.isEmpty else { return [] }
+        guard !rogue.isEmpty else { return offers.contains { $0.server == router } ? [] : nil }
         return [Finding(source: .router, rule: "dhcp.rogue", severity: .critical,
                         title: rogue.count == 1 ? "Another device is handing out network addresses" : "\(rogue.count) devices are handing out network addresses",
                         detail: "Besides your router (\(router)), \(rogue.map(\.server).joined(separator: ", ")) answered as a DHCP server. A rogue DHCP server can give devices a fake gateway or DNS and watch or redirect their traffic. Sometimes it's a mesh point or second router plugged in by mistake.",

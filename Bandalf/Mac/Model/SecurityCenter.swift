@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import BandalfCore
 import BandalfStore
+import CoreLocation
 import Foundation
 import Observation
+import RouterKit
 import SecurityKit
 
 /// Runs the real security tools (osquery, port probe, nuclei + CISA KEV), stores results, raises alerts.
@@ -64,7 +66,8 @@ final class SecurityCenter {
         autoTask?.cancel()
         autoTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(120)) // let the first polls fill the device list
-            while !Task.isCancelled, let self {
+            while !Task.isCancelled {
+                guard let self else { return }
                 let due = self.lastScanAt.map { Date.now.timeIntervalSince($0) > Self.autoInterval } ?? true
                 if due, case .idle = self.state { await self.scan(context()) }
                 try? await Task.sleep(for: .seconds(3600))
@@ -93,24 +96,38 @@ final class SecurityCenter {
         })
 
         state = .running(step: "Checking what's exposed to the internet (UPnP, IPv6)…")
-        fresh.formUnion(await record(tool: "upnp", source: .upnp) { await UPnPAudit.run(labels: ctx.labels) })
+        fresh.formUnion(await record(tool: "upnp", source: .upnp) { await UPnPAudit.run(gateway: ctx.routerHost.isEmpty ? nil : RouterHTTP.bareHost(ctx.routerHost), labels: ctx.labels) })
         fresh.formUnion(await record(tool: "ipv6", source: .router) { UPnPAudit.ipv6Findings(devices: ctx.ipv6) })
 
         state = .running(step: "Checking the router's password, Wi-Fi and DNS…")
         if !ctx.routerHost.isEmpty, let password = Keychain.routerPassword(host: ctx.routerHost, username: ctx.routerUser) {
             fresh.formUnion(await record(tool: "router-password", source: .router) {
                 // Only the first 5 characters of the password's SHA-1 leave the Mac (k-anonymity).
-                let pwned = try? await PasswordAudit.pwnedCount(password)
+                let pwned: Int?
+                do { pwned = try await PasswordAudit.pwnedCount(password) } catch {
+                    pwned = nil
+                    self.problems.append("Couldn't check the router password against breach lists (\(error.localizedDescription)).")
+                }
                 return PasswordAudit.findings(password: password, username: ctx.routerUser, routerHost: ctx.routerHost, pwned: pwned)
             })
         }
-        fresh.formUnion(await record(tool: "wifi", source: .router) { NetworkIntegrity.wifiFindings(NetworkIntegrity.wifi()) })
-        fresh.formUnion(await record(tool: "dns", source: .router) { NetworkIntegrity.dnsFindings(await NetworkIntegrity.checkDNS()) })
+        // CoreWLAN's scan takes seconds: off the main actor.
+        LocationAccess.shared.requestIfNeeded()
+        let wifi = await Task.detached(priority: .utility) { NetworkIntegrity.wifi() }.value
+        fresh.formUnion(await record(tool: "wifi", source: .router) { NetworkIntegrity.wifiFindings(wifi) })
+        if !ctx.routerHost.isEmpty {
+            let dns = await NetworkIntegrity.checkDNS(resolver: RouterHTTP.bareHost(ctx.routerHost))
+            if dns.unreachable {
+                problems.append("The router's DNS didn't answer, so the DNS-forgery check couldn't run.")
+            } else {
+                fresh.formUnion(await record(tool: "dns", source: .router) { NetworkIntegrity.dnsFindings(dns) })
+            }
+        }
         if !ctx.routerHost.isEmpty {
             state = .running(step: "Listening for rogue DHCP servers…")
             fresh.formUnion(await rogueDHCPStep(router: ctx.routerHost))
             fresh.formUnion(await record(tool: "arp", source: .router) {
-                let table = NetworkIntegrity.readARP()
+                let table = await Task.detached(priority: .utility) { NetworkIntegrity.readARP(interface: NetInfo.primaryInterface()) }.value
                 let key = "integrity.gatewayMAC"
                 let known = UserDefaults.standard.string(forKey: key)
                 let findings = NetworkIntegrity.arpFindings(table: table, gateway: ctx.routerHost, knownGatewayMAC: known)
@@ -181,7 +198,11 @@ final class SecurityCenter {
         switch result {
         case .success(let offers):
             lastDHCP = (offers.count, .now)
-            return await record(tool: "dhcp", source: .router) { DHCPProbe.findings(offers, router: router) }
+            guard let findings = DHCPProbe.findings(offers, router: RouterHTTP.bareHost(router)) else {
+                problems.append("Rogue DHCP check inconclusive: the router itself didn't answer within 5 seconds.")
+                return []
+            }
+            return await record(tool: "dhcp", source: .router) { findings }
         case .failure(let error):
             problems.append("Rogue DHCP check couldn't listen: \(error.localizedDescription)")
             return []
@@ -199,8 +220,12 @@ final class SecurityCenter {
             let severe = [23, 445, 3389, 5900, 7547, 554].contains(port)
             return Finding(source: .router, rule: "outside.open.\(port)", severity: severe ? .critical : .high,
                            title: "Port \(port) is open to the internet (\(what))",
-                           detail: "From outside your home, \(ip):\(port) answered. Anyone on the internet can reach whatever is behind it: the router itself, or a device it forwards to. If your provider shares one public address among customers (carrier-grade NAT), this may be the provider's equipment rather than yours.",
-                           fix: "In the router, remove port forwards you don't need (and turn off UPnP if apps keep opening them). If it's the router's own remote management, switch that off.",
+                           detail: ip.contains(":")
+                               ? "From outside your home, port \(port) on this Mac's own IPv6 address (\(ip)) answered. IPv6 has no NAT, so anyone on the internet can reach it unless the router's firewall blocks it."
+                               : "From outside your home, \(ip):\(port) answered. Anyone on the internet can reach whatever is behind it: the router itself, or a device it forwards to. If your provider shares one public address among customers (carrier-grade NAT), this may be the provider's equipment rather than yours.",
+                           fix: ip.contains(":")
+                               ? "Turn on the router's IPv6 firewall (block incoming by default), or turn off the service on this Mac (System Settings › General › Sharing)."
+                               : "In the router, remove port forwards you don't need (and turn off UPnP if apps keep opening them). If it's the router's own remote management, switch that off.",
                            target: "\(ip):\(port)")
         }
     }
@@ -224,4 +249,26 @@ final class SecurityCenter {
         findings = (try? store.openFindings()) ?? []
         lastScanAt = (try? store.lastScan(tool: "portprobe"))??.startedAt ?? lastScanAt
     }
+}
+
+/// Location permission, which macOS requires before it tells any app the Wi-Fi network's name (needed for the
+/// evil-twin check). Asked once, the first time a scan needs it.
+@MainActor
+final class LocationAccess: NSObject, CLLocationManagerDelegate {
+    static let shared = LocationAccess()
+    private let manager = CLLocationManager()
+    private var asked = false
+
+    override init() {
+        super.init()
+        manager.delegate = self
+    }
+
+    func requestIfNeeded() {
+        guard !asked, manager.authorizationStatus == .notDetermined else { return }
+        asked = true
+        manager.requestWhenInUseAuthorization()
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {}
 }

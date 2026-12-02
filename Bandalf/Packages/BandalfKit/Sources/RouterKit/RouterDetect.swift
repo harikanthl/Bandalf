@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import BandalfCore
 import Foundation
 
 /// Works out which router the gateway is, on first run, from what it shows anyone on the LAN: its web page title and
@@ -51,11 +52,19 @@ public enum RouterDetect {
         if any(["fritz!box", "fritzbox"], in: t) || m.contains("avm") || f.paths.contains(":49000/tr64desc.xml") { return .builtIn(.fritzbox) }
         if any(["unifi os", "unifi network"], in: t) || s.contains("unifi") || any(["ubiquiti"], in: m) { return .builtIn(.unifi) }
         if any(["routeros", "mikrotik"], in: t + " " + b + " " + r) || m.contains("mikrotik") { return .builtIn(.mikrotik) }
-        if f.paths.contains("/ubus") || any(["luci", "openwrt", "gl.inet", "turris"], in: t + " " + b) { return .builtIn(.openWrt) }
+        if f.paths.contains("/ubus") || any(["/luci-static/", "cgi-bin/luci", "openwrt", "gl.inet", "turris"], in: b) || t.contains("luci") || t.contains("openwrt") { return .builtIn(.openWrt) }
         if any(["asus"], in: t + " " + m + " " + r) || any(["asuswrt", "main_login.asp"], in: b) { return .builtIn(.asus) }
 
-        for recipe in recipes {
-            guard let match = recipe.match else { continue }
+        if let name = matchRecipe(f, candidates: recipes.compactMap { r in r.match.map { (r.name, $0) } }) { return .recipe(name) }
+        return f.upnpModel != nil || f.upnpManufacturer != nil ? .upnpOnly : .unknown
+    }
+
+    /// The first recipe whose match rules all hold (every rule given must match, and at least one must be given).
+    /// Used for saved recipes and for the community catalog's index, which carries only names and match rules.
+    public static func matchRecipe(_ f: Fingerprint, candidates: [(name: String, match: RouterRecipe.Match)]) -> String? {
+        let t = (f.title ?? "").lowercased(), b = f.body, s = (f.server ?? "").lowercased()
+        let model = ((f.upnpModel ?? "") + " " + (f.upnpManufacturer ?? "")).lowercased()
+        for (name, match) in candidates {
             var hit = false, miss = false
             func check(_ words: [String]?, _ text: String) {
                 guard let words, !words.isEmpty else { return }
@@ -64,16 +73,16 @@ public enum RouterDetect {
             check(match.titleContains, t)
             check(match.bodyContains, b)
             check(match.serverContains, s)
-            check(match.upnpModelContains, model + " " + m)
-            if hit && !miss { return .recipe(recipe.name) }
+            check(match.upnpModelContains, model)
+            if hit && !miss { return name }
         }
-        return f.upnpModel != nil || f.upnpManufacturer != nil ? .upnpOnly : .unknown
+        return nil
     }
 
     /// Looks at the gateway (a few seconds, read-only, nothing sent but plain GETs and one SSDP search).
     public static func fingerprint(host: String) async -> Fingerprint {
         var f = Fingerprint(host: host)
-        let http = RouterHTTP(pinnedFingerprint: nil, timeout: 4)
+        let http = RouterHTTP(pinnedFingerprint: nil, timeout: 4, host: host)
         for scheme in ["http", "https"] {
             guard let url = URL(string: "\(scheme)://\(host)/"), let (data, response) = try? await http.session.data(from: url),
                   let r = response as? HTTPURLResponse else { continue }
@@ -83,10 +92,7 @@ public enum RouterDetect {
                 f.realm = String(auth[q.upperBound...].prefix { $0 != "\"" })
             }
             let html = String(decoding: data.prefix(20_000), as: UTF8.self)
-            if f.title == nil, let a = html.range(of: "<title>", options: .caseInsensitive),
-               let b = html.range(of: "</title>", options: .caseInsensitive, range: a.upperBound..<html.endIndex) {
-                f.title = html[a.upperBound..<b.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-            }
+            if f.title == nil { f.title = title(html) }
             if f.body.isEmpty { f.body = html.lowercased() }
             if !html.isEmpty { break }
         }
@@ -99,29 +105,45 @@ public enum RouterDetect {
         if u { f.paths.append("/ubus") }
         if w { f.paths.append("/WCGI") }
         if t { f.paths.append(":49000/tr64desc.xml") }
-        if let location = await UPnPRouterAdapter.discoverLocation(),
-           let (data, _) = try? await URLSession.shared.data(from: location) {
-            let xml = String(decoding: data.prefix(40_000), as: UTF8.self)
-            f.upnpManufacturer = tag(xml, "manufacturer")
-            f.upnpModel = [tag(xml, "modelName"), tag(xml, "modelNumber")].compactMap { $0 }.joined(separator: " ").nilIfEmpty
+        if let location = await UPnPRouterAdapter.discoverLocation(gateway: host),
+           let (data, _) = try? await URLSession.shared.data(from: location), let doc = XMLTree.parse(data),
+           let device = doc.first("device") {
+            f.upnpManufacturer = device.value("manufacturer")
+            f.upnpModel = [device.value("modelName"), device.value("modelNumber")].compactMap { $0 }.joined(separator: " ").nilIfEmpty
         }
         return f
     }
 
+    /// Did a well-known API path answer in its own protocol? A JSON-RPC 2.0 envelope for /ubus and /WCGI (a generic
+    /// 404 page or a login redirect doesn't count), AVM's TR-064 description for :49000.
     private static func answers(_ http: RouterHTTP, _ url: String, post: String?) async -> Bool {
         guard let u = URL(string: url) else { return false }
         var r = URLRequest(url: u, timeoutInterval: 3)
         if let post { r.httpMethod = "POST"; r.httpBody = Data(post.utf8); r.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         guard let (data, response) = try? await http.session.data(for: r), let code = (response as? HTTPURLResponse)?.statusCode else { return false }
-        let text = String(decoding: data.prefix(2000), as: UTF8.self).lowercased()
-        if url.hasSuffix("tr64desc.xml") { return code == 200 && text.contains("avm") }
-        return text.contains("jsonrpc") || text.contains("\"result\"")
+        if url.hasSuffix("tr64desc.xml") {
+            return code == 200 && (XMLTree.parse(data)?.value("manufacturer")?.lowercased().contains("avm") ?? false)
+        }
+        return isJSONRPCEnvelope(data)
     }
 
-    static func tag(_ xml: String, _ name: String) -> String? {
-        guard let a = xml.range(of: "<\(name)>"), let b = xml.range(of: "</\(name)>", range: a.upperBound..<xml.endIndex) else { return nil }
-        let v = xml[a.upperBound..<b.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-        return v.isEmpty ? nil : v
+    /// A JSON-RPC 2.0 answer: the version tag plus a payload. Routers bend the spec (Jio answers with `results`
+    /// and `code`), so any of those counts; an HTML error page or a redirect body never does.
+    static func isJSONRPCEnvelope(_ data: Data) -> Bool {
+        guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], o["jsonrpc"] as? String == "2.0" else { return false }
+        return ["result", "results", "error", "code"].contains { o[$0] != nil }
+    }
+
+    /// The page title, entity-decoded.
+    static func title(_ html: String) -> String? {
+        let re = try? NSRegularExpression(pattern: "<title[^>]*>(.*?)</title>", options: [.caseInsensitive, .dotMatchesLineSeparators])
+        guard let m = re?.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+              let r = Range(m.range(at: 1), in: html) else { return nil }
+        let raw = String(html[r])
+        // &amp;, &lt;, &#8217; … (CoreFoundation's entity decoder).
+        let decoded = CFXMLCreateStringByUnescapingEntities(nil, raw as CFString, nil) as String
+        let t = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
     }
 }
 

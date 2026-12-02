@@ -11,6 +11,7 @@
 import BandalfCore
 import CryptoKit
 import Foundation
+import Network
 
 public struct RouterRecipe: Codable, Sendable, Hashable, Identifiable {
     public struct Request: Codable, Sendable, Hashable {
@@ -61,10 +62,9 @@ public struct RouterRecipe: Codable, Sendable, Hashable, Identifiable {
 
     public struct Total: Codable, Sendable, Hashable {
         public var request: Request
+        /// Path to the household's download counter (the WAN port's received bytes).
         public var download: String
         public var upload: String
-        /// True when the counters are the WAN port's view (received = household download), the usual case.
-        public var routerPerspective: Bool?
     }
 
     public struct Match: Codable, Sendable, Hashable {
@@ -99,21 +99,35 @@ public struct RouterRecipe: Codable, Sendable, Hashable, Identifiable {
     public var problems: [String] {
         var p: [String] = []
         if name.trimmingCharacters(in: .whitespaces).isEmpty { p.append("name is empty") }
-        if !(base.hasPrefix("http://{{host}}") || base.hasPrefix("https://{{host}}")) { p.append("base must start with http://{{host}} or https://{{host}}: recipes only talk to the router") }
+        if Self.baseComponents(base, host: "router.invalid") == nil {
+            p.append("base must be http://{{host}} or https://{{host}} (optionally with :port): recipes only talk to the router")
+        }
         if clients == nil && total == nil { p.append("needs clients, total, or both") }
         for r in [login?.request, clients?.request, total?.request, logout].compactMap({ $0 }) {
-            if r.path.contains("://") || !r.path.hasPrefix("/") { p.append("path \(r.path) must start with / (no other hosts)") }
-            if RouterRecipe.looksDestructive(r.path) { p.append("path \(r.path) looks like it changes the router; recipes may only read") }
+            if !r.path.hasPrefix("/") || r.path.hasPrefix("//") || r.path.contains("://") || r.path.contains("@") {
+                p.append("path \(r.path) must start with a single / (no other hosts)")
+            }
+            let isLogin = r == login?.request || r == logout
+            if let why = RequestPolicy.check(method: r.method, path: r.path, body: r.body, headers: r.headers ?? [:], isLogin: isLogin) {
+                p.append("\(r.method) \(r.path): \(why)")
+            }
         }
         return p
     }
 
-    /// Paths a reading recipe (or an agent's probe) must never touch.
-    public static func looksDestructive(_ path: String) -> Bool {
-        let l = path.lowercased()
-        return ["reboot", "restart", "reset", "factory", "upgrade", "firmware", "restore", "backup", "delete", "remove",
-                "apply", "save", "commit", "setwifi", "set_wifi", "setpassword", "passwd", "format", "shutdown", "poweroff"]
-            .contains { l.contains($0) }
+    /// The base with `{{host}}` filled in, if it is exactly an http(s) origin on that host (an optional port, no user
+    /// info, no path beyond "/", no query). Anything else could send requests, and the password, elsewhere.
+    public static func baseComponents(_ base: String, host: String) -> URLComponents? {
+        let filled = base.replacingOccurrences(of: "{{host}}", with: host)
+        guard let c = URLComponents(string: filled), let scheme = c.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              c.host?.lowercased() == host.lowercased(), c.user == nil, c.password == nil, c.query == nil, c.fragment == nil,
+              c.path.isEmpty || c.path == "/", base.components(separatedBy: "{{").count == 2 else { return nil }
+        return c
+    }
+
+    /// Kept for callers that only have text: true when `RequestPolicy` would refuse it as a GET.
+    public static func looksDestructive(_ text: String) -> Bool {
+        RequestPolicy.check(method: "GET", path: text, body: nil, headers: [:]) != nil
     }
 }
 
@@ -129,26 +143,67 @@ public struct RecipeContext: Sendable {
         self.host = host; self.username = username; self.password = password; self.token = token
     }
 
-    /// Fills {{…}} placeholders. Unknown ones are left as they are.
-    public func fill(_ template: String) -> String {
+    public enum Encoding: Sendable { case raw, json, form, path }
+
+    /// Fills {{…}} placeholders, escaping each value for where it lands: inside a JSON string, a form field, a URL
+    /// path, or as is (headers). Unknown placeholders are left as they are.
+    public func fill(_ template: String, as encoding: Encoding = .raw) -> String {
         var out = template
-        let basic = Data("\(username):\(password)".utf8).base64EncodedString()
-        let values: [String: String] = ["host": host, "username": username, "password": password, "basic": basic, "token": token ?? ""]
-        for (k, v) in values { out = out.replacingOccurrences(of: "{{\(k)}}", with: v) }
-        for fn in ["md5", "sha256", "base64"] {
-            for (k, v) in values {
-                let tag = "{{\(fn):\(k)}}"
-                guard out.contains(tag) else { continue }
-                let d = Data(v.utf8)
-                let r: String = switch fn {
-                case "md5": Insecure.MD5.hash(data: d).map { String(format: "%02x", $0) }.joined()
-                case "sha256": SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined()
-                default: d.base64EncodedString()
-                }
-                out = out.replacingOccurrences(of: tag, with: r)
-            }
+        for (tag, value) in substitutions(in: template) {
+            out = out.replacingOccurrences(of: tag, with: Self.encode(value, encoding))
         }
         return out
+    }
+
+    static func encode(_ value: String, _ encoding: Encoding) -> String {
+        switch encoding {
+        case .raw: return value
+        case .json:
+            // The JSON string body without its quotes.
+            let data = (try? JSONSerialization.data(withJSONObject: [value])) ?? Data()
+            let s = String(decoding: data, as: UTF8.self)
+            return s.count >= 4 ? String(s.dropFirst(2).dropLast(2)) : ""
+        case .form:
+            var allowed = CharacterSet.alphanumerics
+            allowed.insert(charactersIn: "-._~")
+            return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        case .path:
+            var allowed = CharacterSet.urlPathAllowed
+            allowed.remove(charactersIn: "/?#")
+            return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        }
+    }
+
+    /// Every placeholder in `template` with its value.
+    func substitutions(in template: String) -> [(String, String)] {
+        let basic = Data("\(username):\(password)".utf8).base64EncodedString()
+        let values: [String: String] = ["host": host, "username": username, "password": password, "basic": basic, "token": token ?? ""]
+        var out: [(String, String)] = []
+        for (k, v) in values where template.contains("{{\(k)}}") { out.append(("{{\(k)}}", v)) }
+        for fn in ["md5", "sha256", "base64"] {
+            for (k, v) in values where template.contains("{{\(fn):\(k)}}") { out.append(("{{\(fn):\(k)}}", Self.derive(fn, v))) }
+        }
+        return out
+    }
+
+    static func derive(_ fn: String, _ v: String) -> String {
+        let d = Data(v.utf8)
+        switch fn {
+        case "md5": return Insecure.MD5.hash(data: d).map { String(format: "%02x", $0) }.joined()
+        case "sha256": return SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined()
+        default: return d.base64EncodedString()
+        }
+    }
+
+    /// Every form a secret can take in a request or echo back (raw, encoded, hashed), for redaction.
+    public var secretForms: [String] {
+        var forms: [String] = []
+        for v in [password, token ?? ""] where v.count >= 4 {
+            forms += [v, Self.encode(v, .json), Self.encode(v, .form), Data(v.utf8).base64EncodedString(),
+                      Self.derive("md5", v), Self.derive("md5", v).uppercased(), Self.derive("sha256", v), Self.derive("sha256", v).uppercased()]
+        }
+        if password.count >= 4 { forms.append(Data("\(username):\(password)".utf8).base64EncodedString()) }
+        return Array(Set(forms)).sorted { $0.count > $1.count }
     }
 }
 
@@ -187,7 +242,7 @@ public actor RecipeAdapter: RouterAdapter {
         if recipe.clients?.download != nil { caps.insert(.perDeviceBytes) }
         if recipe.total != nil { caps.insert(.wanBytes) }
         capabilities = caps
-        http = RouterHTTP(pinnedFingerprint: c.pinnedFingerprint)
+        http = RouterHTTP(pinnedFingerprint: c.pinnedFingerprint, host: c.host)
     }
 
     public nonisolated var certificateFingerprint: String? { http.lastSeenFingerprint }
@@ -199,7 +254,13 @@ public actor RecipeAdapter: RouterAdapter {
         var clients: [ClientSnapshot] = []
         if let spec = recipe.clients {
             let json = try await fetchJSON(spec.request, ctx)
-            clients = Self.extract(spec, from: json, at: now)
+            let secrets = ctx.secretForms
+            clients = Self.extract(spec, from: json, at: now).map { c in
+                var c = c
+                // Never keep a "name" that contains the router password in any form.
+                if let h = c.hostname, secrets.contains(where: { h.contains($0) }) { c.hostname = nil }
+                return c
+            }
         } else {
             clients = await c.lanClients()
         }
@@ -210,7 +271,7 @@ public actor RecipeAdapter: RouterAdapter {
     }
 
     public func logout() async {
-        if let l = recipe.logout, let ctx = try? await context() { _ = try? await http.send(request(l, ctx)) }
+        if let l = recipe.logout, let ctx = try? await context() { _ = try? await http.send(try request(l, ctx)) }
         loggedIn = false
         token = nil
         http.clearCookies()
@@ -222,7 +283,7 @@ public actor RecipeAdapter: RouterAdapter {
 
     private func login(_ ctx: RecipeContext) async throws {
         guard let l = recipe.login else { return }
-        let (data, response) = try await http.send(request(l.request, ctx))
+        let (data, response) = try await http.send(try request(l.request, ctx))
         switch l.tokenFrom {
         case "json":
             let json = try? JSONSerialization.jsonObject(with: data)
@@ -241,22 +302,32 @@ public actor RecipeAdapter: RouterAdapter {
         var ctx = ctx
         ctx.token = token
         do {
-            return try await http.json(request(r, ctx))
+            return try await http.json(try request(r, ctx))
         } catch RouterError.badCredentials where recipe.login != nil {
             loggedIn = false
             try await login(ctx)
             ctx.token = token
-            return try await http.json(request(r, ctx))
+            return try await http.json(try request(r, ctx))
         }
     }
 
-    func request(_ r: RouterRecipe.Request, _ ctx: RecipeContext) -> URLRequest {
-        let base = ctx.fill(recipe.base).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        var req = URLRequest(url: URL(string: base + ctx.fill(r.path))!)
+    func request(_ r: RouterRecipe.Request, _ ctx: RecipeContext) throws -> URLRequest {
+        guard var comps = RouterRecipe.baseComponents(recipe.base, host: c.host) else {
+            throw RouterError.malformedResponse("recipe base isn't an origin on the router")
+        }
+        let filled = ctx.fill(r.path, as: .path)
+        let parts = filled.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        comps.percentEncodedPath = String(parts[0])
+        comps.percentEncodedQuery = parts.count > 1 ? String(parts[1]) : nil
+        guard let url = comps.url, url.host()?.lowercased() == c.host.lowercased() else {
+            throw RouterError.malformedResponse("recipe path \(r.path) doesn't stay on the router")
+        }
+        var req = URLRequest(url: url)
         req.httpMethod = r.method.uppercased()
         if let body = r.body {
-            req.httpBody = Data(ctx.fill(body).utf8)
-            req.setValue(r.contentType == "form" ? "application/x-www-form-urlencoded" : "application/json", forHTTPHeaderField: "Content-Type")
+            let form = r.contentType == "form"
+            req.httpBody = Data(ctx.fill(body, as: form ? .form : .json).utf8)
+            req.setValue(form ? "application/x-www-form-urlencoded" : "application/json", forHTTPHeaderField: "Content-Type")
         }
         for (k, v) in r.headers ?? [:] { req.setValue(ctx.fill(v), forHTTPHeaderField: k) }
         if let header = recipe.login?.useHeader, let token = ctx.token {
@@ -282,8 +353,11 @@ public actor RecipeAdapter: RouterAdapter {
                 reading = CounterReading(counters: counters, sessionSeconds: spec.uptime.flatMap { J.uint(JSONPath.get(item, $0)) }.map { Int($0) }, at: now)
             }
             let wired = spec.wired.flatMap { J.bool(JSONPath.get(item, $0)) }
-            byID[id] = ClientSnapshot(id: id, hostname: realName(spec.name.flatMap { J.string(JSONPath.get(item, $0)) }),
-                                      ipv4: spec.ip.flatMap { J.string(JSONPath.get(item, $0)) },
+            // A recipe maps fields by name, so a wrong mapping could point "name" at a secret: names are capped and
+            // IPs must be IPv4 addresses (anything else is dropped).
+            let ip = spec.ip.flatMap { J.string(JSONPath.get(item, $0)) }.flatMap { IPv4Address($0) != nil ? $0 : nil }
+            byID[id] = ClientSnapshot(id: id, hostname: realName(spec.name.flatMap { J.string(JSONPath.get(item, $0)) }.map { String($0.prefix(64)) }),
+                                      ipv4: ip,
                                       medium: wired.map { $0 ? .wired : .wifi(band: nil) } ?? .unknown, reading: reading)
         }
         return byID.values.sorted { $0.id < $1.id }
@@ -294,5 +368,113 @@ public actor RecipeAdapter: RouterAdapter {
     public static func total(_ spec: RouterRecipe.Total, from json: Any) -> ByteCounters? {
         guard let d = J.uint(JSONPath.get(json, spec.download)), let u = J.uint(JSONPath.get(json, spec.upload)) else { return nil }
         return ByteCounters(download: d, upload: u)
+    }
+}
+
+
+/// What a recipe, or an agent's probe, may send to a router: reads only.
+///
+/// Not a list of bad strings to search for (those are easy to dodge with case, escapes or encoding). The request is
+/// decoded first (percent-encoding, JSON escapes, JSON structure), split into words (camelCase, snake_case, dots,
+/// slashes), and then:
+///   - anything naming a change (reboot, reset, set…, add…, delete…, apply, save, firmware, flash…) is refused;
+///   - anything that runs a command on the router (exec, shell, cmd, system call wrappers) is refused;
+///   - POST is allowed only for signing in or out, or for a JSON-RPC / ubus method whose verb reads
+///     (get, list, show, read, query, status, info, dump, fetch, pre-login).
+public enum RequestPolicy {
+    static let changeWords: Set<String> = [
+        "reboot", "restart", "reset", "factory", "factoryreset", "upgrade", "sysupgrade", "firmware", "flash", "restore",
+        "backup", "delete", "del", "remove", "rm", "apply", "save", "commit", "shutdown", "poweroff", "halt", "format",
+        "write", "passwd", "password", "update", "enable", "disable", "toggle", "set", "add", "change", "edit", "modify",
+        "create", "insert", "put", "patch", "push", "upload", "install", "uninstall", "import", "reload", "kill",
+        "block", "unblock", "forward", "portforward", "rule", "wps", "pair", "unpair", "wipe", "erase", "clear", "start", "stop",
+    ]
+    static let execWords: Set<String> = ["exec", "execute", "shell", "sh", "bash", "cmd", "command", "run", "system", "popen", "eval", "script"]
+    static let readVerbs: Set<String> = ["get", "list", "show", "read", "query", "status", "info", "dump", "fetch", "pre", "prelogin", "stat", "stats", "hints"]
+    static let loginWords: Set<String> = ["login", "logon", "signin", "auth", "authenticate", "session", "token", "logout", "signout"]
+
+    /// nil if allowed, else why not (plain words).
+    public static func check(method: String, path: String, body: String?, headers: [String: String], isLogin: Bool = false) -> String? {
+        let m = method.uppercased()
+        guard m == "GET" || m == "POST" else { return "only GET and POST" }
+        let pathWords = words(decoded(path))
+        if let bad = pathWords.first(where: { changeWords.contains($0) || execWords.contains($0) }) {
+            return "the path says \"\(bad)\": recipes and probes may only read"
+        }
+        for (k, v) in headers {
+            if let bad = words(decoded(k + " " + v)).first(where: { changeWords.contains($0) || execWords.contains($0) }) {
+                return "a header says \"\(bad)\""
+            }
+        }
+        guard m == "POST" else { return nil }
+        let text = decoded(body ?? "")
+        let bodyWords = words(text) + jsonStrings(text).flatMap { words($0) }
+        if let bad = bodyWords.first(where: { execWords.contains($0) }) { return "the body runs a command (\"\(bad)\")" }
+        let loginish = isLogin || (pathWords + bodyWords).contains { loginWords.contains($0) }
+        if let method = rpcMethod(text) {
+            let verb = words(method).first ?? ""
+            if loginWords.contains(verb) || readVerbs.contains(verb) { return nil }
+            return "the method \"\(method)\" doesn't read (only get/list/show/status… or sign-in)"
+        }
+        if let bad = bodyWords.first(where: { changeWords.contains($0) && !loginWords.contains($0) && $0 != "password" }) {
+            return "the body says \"\(bad)\""
+        }
+        return loginish ? nil : "POST is only for signing in or JSON-RPC reads"
+    }
+
+    /// Percent-decoding until stable, JSON unicode escapes, lowercased later by `words`.
+    static func decoded(_ s: String) -> String {
+        var cur = s
+        for _ in 0..<3 {
+            guard let next = cur.removingPercentEncoding, next != cur else { break }
+            cur = next
+        }
+        if let data = "\"\(cur.replacingOccurrences(of: "\"", with: "\\\""))\"".data(using: .utf8),
+           let unescaped = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) as? String {
+            cur = unescaped
+        }
+        return cur
+    }
+
+    /// Words, lowercased: split on non-letters and on camelCase humps ("SetWifiConfig" → set, wifi, config).
+    static func words(_ s: String) -> [String] {
+        var out: [String] = []
+        var current = ""
+        var prevLower = false
+        for ch in s {
+            if ch.isLetter {
+                if ch.isUppercase && prevLower && !current.isEmpty { out.append(current.lowercased()); current = "" }
+                current.append(ch)
+                prevLower = ch.isLowercase
+            } else {
+                if !current.isEmpty { out.append(current.lowercased()); current = "" }
+                prevLower = false
+            }
+        }
+        if !current.isEmpty { out.append(current.lowercased()) }
+        return out
+    }
+
+    /// Every string value inside a JSON body (method names hide in params arrays for ubus).
+    static func jsonStrings(_ text: String) -> [String] {
+        guard let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) else { return [] }
+        var out: [String] = []
+        func walk(_ v: Any) {
+            if let s = v as? String { out.append(s) }
+            else if let a = v as? [Any] { a.forEach(walk) }
+            else if let d = v as? [String: Any] { d.forEach { out.append($0.key); walk($0.value) } }
+        }
+        walk(obj)
+        return out
+    }
+
+    /// The JSON-RPC method; for ubus (`"method":"call"`, params [session, object, method, args]) the inner method.
+    static func rpcMethod(_ text: String) -> String? {
+        guard let o = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any], let method = o["method"] as? String else { return nil }
+        if method == "call", let params = o["params"] as? [Any], params.count >= 3, let inner = params[2] as? String {
+            if let object = params[1] as? String, words(object).contains(where: { execWords.contains($0) || $0 == "file" }) { return "\(object).\(inner)" }
+            return inner
+        }
+        return method
     }
 }

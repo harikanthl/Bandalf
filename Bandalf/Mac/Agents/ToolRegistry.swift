@@ -66,11 +66,14 @@ final class ToolRegistry {
     let approvals = AgentApprovals()
     /// Set once the digest exists (it's built after the chat, which needs this registry).
     weak var digest: DigestCenter?
+    weak var health: HealthCenter?
     private(set) var tools: [AgentTool] = []
 
     /// True while a call that came through the agent server runs. Set only by AgentServer, never from anything a
     /// client sends, so an outside agent can never skip a `confirm`.
     @TaskLocal static var fromOutside = false
+    /// Who is calling the tool that's running (set by `call`), for tools that keep per-caller state (router lab grants).
+    @TaskLocal static var currentClient = "assistant"
 
     init(monitor: Monitor, security: SecurityCenter, alerts: AlertCenter) {
         self.monitor = monitor
@@ -95,8 +98,10 @@ final class ToolRegistry {
                 return ToolResult(ok: false, text: "The person didn't allow \(tool.name) in Bandalf (they're asked on their Mac, and no answer in 2 minutes counts as no). Don't retry on your own; ask them what they'd like.")
             }
         }
+        // The caller may have given up while the person decided: don't act for nobody.
+        if Task.isCancelled { return ToolResult(ok: false, text: "Cancelled.") }
         do {
-            let value = try await tool.run(arguments)
+            let value = try await Self.$currentClient.withValue(client) { try await tool.run(arguments) }
             if let text = value as? String { return ToolResult(ok: true, text: text, structured: ["message": text]) }
             return ToolResult(ok: true, text: JSON.text(value), structured: value)
         } catch {

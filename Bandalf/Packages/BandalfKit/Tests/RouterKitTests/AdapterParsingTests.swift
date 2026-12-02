@@ -69,8 +69,19 @@ import Testing
         _ = w.extend(rx: 4_000_000_000, tx: 10)
         let after = w.extend(rx: 5_000, tx: 20)   // wrapped once
         #expect(after.download == (1 << 32) + 5_000)
-        let xml = "<root><service><serviceType>urn:schemas-upnp-org:service:WANCommonInterfaceConfig:1</serviceType><controlURL>/ctl/CmnIfCfg</controlURL></service></root>"
-        #expect(UPnPRouterAdapter.controlURL(xml, base: URL(string: "http://192.0.2.1:5000/rootDesc.xml")!)?.url.absoluteString == "http://192.0.2.1:5000/ctl/CmnIfCfg")
+        // A reboot (uptime went backwards) restarts the count instead of adding a phantom 4 GB.
+        var r = UPnPRouterAdapter.Wrap()
+        _ = r.extend(rx: 3_900_000_000, tx: 0, uptime: 90_000)
+        #expect(r.extend(rx: 1_000, tx: 0, uptime: 30).download == 1_000)
+        let xml = """
+        <root xmlns="urn:schemas-upnp-org:device-1-0"><device><serviceList>
+        <service><serviceType>urn:schemas-upnp-org:service:WANCommonInterfaceConfig:1</serviceType><controlURL>/ctl/CmnIfCfg</controlURL></service>
+        <service><serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType><controlURL>/ctl/IPConn</controlURL></service>
+        </serviceList></device></root>
+        """
+        let c = UPnPRouterAdapter.controls(Data(xml.utf8), base: URL(string: "http://192.0.2.1:5000/rootDesc.xml")!)
+        #expect(c?.url.absoluteString == "http://192.0.2.1:5000/ctl/CmnIfCfg")
+        #expect(c?.ipService?.url.absoluteString == "http://192.0.2.1:5000/ctl/IPConn")
     }
 
     @Test func recipeExtractionAndTemplates() throws {
@@ -79,11 +90,15 @@ import Testing
         let json: [String: Any] = ["data": ["devices": [["mac": "00-00-5E-00-53-01", "addr": "192.0.2.60", "label": "Tablet", "stats": ["tx": 900, "rx": 100]]]]]
         let c = RecipeAdapter.extract(spec, from: json, at: now)
         #expect(c.first?.id == a && c.first?.reading?.counters == ByteCounters(download: 100, upload: 900))
+        // Bad mappings can't smuggle secrets out as names or IPs.
+        let sneaky = RouterRecipe.Clients(request: .init(path: "/x"), list: "", mac: "mac", ip: "psk", name: "psk")
+        let leak = RecipeAdapter.extract(sneaky, from: [["mac": "00:00:5e:00:53:09", "psk": String(repeating: "k", count: 100)]], at: now)
+        #expect(leak.first?.ipv4 == nil && (leak.first?.hostname?.count ?? 0) <= 64)
         let keyed = RouterRecipe.Clients(request: .init(path: "/x"), list: "", mac: "$key", ip: "ip", name: nil, wired: nil, download: nil, upload: nil, uptime: nil, routerPerspective: nil)
         #expect(RecipeAdapter.extract(keyed, from: ["00:00:5e:00:53:02": ["ip": "192.0.2.61"]], at: now).first?.ipv4 == "192.0.2.61")
         let ctx = RecipeContext(host: "192.0.2.1", username: "admin", password: "pw")
         #expect(ctx.fill("{{basic}}") == "YWRtaW46cHc=")
-        #expect(ctx.fill("u={{username}}&p={{md5:password}}") == "u=admin&p=1e3e6e0a8f20fa5c0d8f0c88d9a0c5c4".replacingOccurrences(of: "1e3e6e0a8f20fa5c0d8f0c88d9a0c5c4", with: ctx.fill("{{md5:password}}")))
+        #expect(ctx.fill("{{md5:password}}") == "8fe4c11451281c094a6578e6ddbf5eed")   // md5("pw")
         #expect(JSONPath.get(["a": [["b": 7]]], "a.0.b") as? Int == 7)
     }
 
@@ -94,7 +109,26 @@ import Testing
         #expect(!r.problems.isEmpty)
         r.base = "http://{{host}}"
         r.clients?.request.path = "/cgi-bin/reboot"
-        #expect(r.problems.contains { $0.contains("changes the router") })
+        #expect(r.problems.contains { $0.contains("may only read") })
+        r.clients?.request.path = "/information"           // "format" inside a word isn't a verb
+        #expect(r.problems.isEmpty)
+        r.clients?.request = .init(method: "POST", path: "/ubus", contentType: "json", body: #"{"method":"call","params":["x","system","reboot",{}]}"#)
+        #expect(!r.problems.isEmpty)                         // bodies are checked too
+        r.clients?.request = .init(method: "POST", path: "/WCGI", contentType: "json", body: #"{"method":"setWifiConfig"}"#)
+        #expect(!r.problems.isEmpty)
+        r.clients?.request = .init(method: "POST", path: "/WCGI", contentType: "json", body: #"{"method":"getLanClients"}"#)
+        #expect(r.problems.isEmpty, "\(r.problems)")
+        for evil in ["http://{{host}}@evil.example", "http://{{host}}.evil.example", "https://{{host}}/x?y", "ftp://{{host}}"] {
+            r.base = evil
+            #expect(!r.problems.isEmpty, "\(evil)")
+        }
+        r.base = "https://{{host}}:8443"
+        #expect(r.problems.isEmpty)
+        // Values are escaped for where they land.
+        let ctx = RecipeContext(host: "192.0.2.1", username: "a b", password: "p\"&+=")
+        #expect(ctx.fill(#"{"p":"{{password}}"}"#, as: .json) == #"{"p":"p\"&+="}"#)
+        #expect(ctx.fill("u={{username}}&p={{password}}", as: .form) == "u=a%20b&p=p%22%26%2B%3D")
+        #expect(ctx.secretForms.contains("p\"&+=") && ctx.secretForms.contains(Data("a b:p\"&+=".utf8).base64EncodedString()))
     }
 
     @Test func detection() {
@@ -112,5 +146,40 @@ import Testing
                                    clients: .init(request: .init(path: "/api/devices"), list: "", mac: "mac"))
         #expect(RouterDetect.classify(f, recipes: [learned]) == .recipe("TP-Link Archer AX55"))
         #expect(RouterDetect.classify(.init(host: "192.0.2.1")) == .unknown)
+        // Jio's real preLogin answer (plural "results"), a spec answer, and a non-answer.
+        #expect(RouterDetect.isJSONRPCEnvelope(Data(#"{"message":"Pre login details received.","jsonrpc":"2.0","code":"OK_PRELOGIN","status":"OK","results":{"isRetail":false}}"#.utf8)))
+        #expect(RouterDetect.isJSONRPCEnvelope(Data(#"{"jsonrpc":"2.0","id":1,"result":[0]}"#.utf8)))
+        #expect(!RouterDetect.isJSONRPCEnvelope(Data("<html>Not found</html>".utf8)))
+        var lucida = RouterDetect.Fingerprint(host: "192.0.2.1"); lucida.body = "font-family: lucida grande"
+        #expect(RouterDetect.classify(lucida) == .unknown)
+    }
+
+    @Test func requestPolicyBlocksWritesHoweverSpelled() {
+        func blocked(_ m: String, _ p: String, _ b: String? = nil, login: Bool = false) -> Bool {
+            RequestPolicy.check(method: m, path: p, body: b, headers: [:], isLogin: login) != nil
+        }
+        // Reads pass.
+        #expect(!blocked("GET", "/information"))
+        #expect(!blocked("GET", "/api/getDnsSettings"))
+        #expect(!blocked("POST", "/WCGI", #"{"jsonrpc":"2.0","method":"getLanClients","params":{}}"#))
+        #expect(!blocked("POST", "/ubus", #"{"method":"call","params":["s","luci-rpc","getHostHints",{}]}"#))
+        #expect(!blocked("POST", "/WCGI", #"{"method":"login","params":{"username":"{{username}}","password":"{{password}}"}}"#))
+        #expect(!blocked("POST", "/login.cgi", "login_authorization={{basic}}"))
+        #expect(!blocked("POST", "/cgi-bin/luci", "luci_username={{username}}&luci_password={{password}}", login: true))
+        // The reviewer's bypasses, and friends.
+        #expect(blocked("GET", "/goform/SetWifi"))
+        #expect(blocked("GET", "/SetDNS"))
+        #expect(blocked("GET", "/cgi-bin/formReboot"))
+        #expect(blocked("GET", "/SysRebootRpm.htm"))
+        #expect(blocked("GET", "/cgi-bin/sysupgrade"))
+        #expect(blocked("GET", "/re%62oot.cgi"))
+        #expect(blocked("POST", "/WCGI", #"{"method":"\u0072eboot"}"#))
+        #expect(blocked("POST", "/WCGI", #"{"method":"setWifiConfig"}"#))
+        #expect(blocked("POST", "/ubus", #"{"method":"call","params":["s","system","reboot",{}]}"#))
+        #expect(blocked("POST", "/ubus", #"{"method":"call","params":["s","file","exec",{"command":"/bin/sh"}]}"#))
+        #expect(blocked("POST", "/apply.cgi", "action_mode=reboot"))
+        #expect(blocked("POST", "/api/whatever", #"{"x":1}"#))          // POST that's neither a read nor a sign-in
+        #expect(blocked("DELETE", "/api/devices/1"))
+        #expect(RequestPolicy.check(method: "GET", path: "/status", body: nil, headers: ["X-Action": "factoryReset"]) != nil)
     }
 }

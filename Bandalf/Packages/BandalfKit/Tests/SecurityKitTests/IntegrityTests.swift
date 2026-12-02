@@ -22,16 +22,8 @@ import Testing
         #expect(f.map(\.rule).sorted() == ["router.password.pwned", "router.password.weak"])
     }
 
-    @Test func arpParsingAndSpoofing() {
-        let text = """
-        ? (192.0.2.1) at 0:0:5e:0:53:1 on en0 ifscope [ethernet]
-        ? (192.0.2.20) at 0:0:5e:0:53:14 on en0 ifscope [ethernet]
-        ? (192.0.2.66) at 0:0:5e:0:53:1 on en0 ifscope [ethernet]
-        ? (192.0.2.99) at (incomplete) on en0 ifscope [ethernet]
-        """
-        let table = NetworkIntegrity.parseARP(text)
-        #expect(table["192.0.2.1"] == "00:00:5e:00:53:01")
-        #expect(table["192.0.2.99"] == nil)
+    @Test func arpSpoofing() {
+        let table = ["192.0.2.1": "00:00:5e:00:53:01", "192.0.2.20": "00:00:5e:00:53:14", "192.0.2.66": "00:00:5e:00:53:01"]
         #expect(NetworkIntegrity.impostors(table: table, gateway: "192.0.2.1") == ["192.0.2.66"])
         let f = NetworkIntegrity.arpFindings(table: table, gateway: "192.0.2.1", knownGatewayMAC: "00:00:5e:00:53:02")
         #expect(f.map(\.rule).sorted() == ["arp.gatewaychanged", "arp.spoof"])
@@ -43,12 +35,20 @@ import Testing
         #expect(NetworkIntegrity.isBogon("100.64.0.1"))
         #expect(!NetworkIntegrity.isBogon("17.253.144.10"))
         let f = NetworkIntegrity.dnsFindings(.init(nxdomainRewritten: ["198.51.100.7"], forged: ["www.apple.com": ["10.0.0.1"]]))
+        // A DNS answer round trip: query for example.com, then a response with one compressed A record.
+        let q = [UInt8](DNSQuery.query("example.com", id: 0xBEEF)!)
+        var r = q
+        r[2] = 0x81; r[3] = 0x80; r[7] = 1
+        r += [0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 93, 184, 216, 34]
+        #expect(DNSQuery.parse(Data(r), id: 0xBEEF) == .init(rcode: 0, addresses: ["93.184.216.34"]))
+        #expect(DNSQuery.parse(Data(r), id: 1) == nil)
         #expect(f.map(\.rule).sorted() == ["dns.forged", "dns.nxdomain"])
     }
 
     @Test func wifiRanks() {
         #expect(NetworkIntegrity.wifiFindings(.init(ssid: "Home", security: "WEP", rank: 0, twins: 0)).first?.severity == .high)
         #expect(NetworkIntegrity.wifiFindings(.init(ssid: "Home", security: "WPA3", rank: 3, twins: 0)).isEmpty)
+        #expect(NetworkIntegrity.wifiFindings(.init(ssid: nil, security: "WPA3", rank: 3, twins: 0)).map(\.rule) == ["wifi.eviltwin.unchecked"])
         #expect(NetworkIntegrity.wifiFindings(.init(ssid: "Home", security: "WPA2", rank: 2, twins: 1)).map(\.rule) == ["wifi.wpa3", "wifi.eviltwin"])
     }
 }
@@ -66,9 +66,10 @@ import Testing
         let offer = try #require(DHCPProbe.parseOffer(o, xid: 0xA1B2C3D4))
         #expect(offer == .init(server: "192.0.2.1", offered: "192.0.2.77", router: "192.0.2.1", dns: ["192.0.2.1", "198.51.100.53"]))
         #expect(DHCPProbe.parseOffer(o, xid: 1) == nil)
-        #expect(DHCPProbe.findings([offer], router: "192.0.2.1").isEmpty)
+        #expect(DHCPProbe.findings([offer], router: "192.0.2.1")?.isEmpty == true)
+        #expect(DHCPProbe.findings([], router: "192.0.2.1") == nil)   // inconclusive
         var rogue = offer
         rogue.server = "192.0.2.66"
-        #expect(DHCPProbe.findings([offer, rogue], router: "192.0.2.1").first?.rule == "dhcp.rogue")
+        #expect(DHCPProbe.findings([offer, rogue], router: "192.0.2.1")?.first?.rule == "dhcp.rogue")
     }
 }

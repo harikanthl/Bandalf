@@ -7,8 +7,8 @@ import UserNotifications
 /// Turns alert rules' output into what the user sees: a system notification now, the notch pop-out next.
 @Observable
 final class AlertCenter {
-    struct Shown: Identifiable, Equatable {
-        let id = UUID()
+    struct Shown: Identifiable, Equatable, Codable {
+        var id = UUID()
         let title: String
         let body: String
         let at: Date
@@ -24,7 +24,12 @@ final class AlertCenter {
     private var rules: AlertRules
     private static let rulesKey = "alertRules.v1"
 
+    private static var recentFile: URL { Monitor.supportDirectory.appending(path: "alerts.json") }
+
     init() {
+        if let data = try? Data(contentsOf: Self.recentFile), let saved = try? JSONDecoder().decode([Shown].self, from: data) {
+            recent = saved
+        }
         if let data = UserDefaults.standard.data(forKey: Self.rulesKey),
            let saved = try? JSONDecoder().decode(AlertRules.self, from: data) {
             rules = saved
@@ -55,7 +60,8 @@ final class AlertCenter {
     private func post(_ text: (title: String, body: String), device: DeviceID? = nil) {
         let shown = Shown(title: text.title, body: text.body, at: .now, device: device)
         recent.insert(shown, at: 0)
-        recent = Array(recent.prefix(20))
+        recent = Array(recent.prefix(200))
+        if let data = try? JSONEncoder().encode(recent) { try? data.write(to: Self.recentFile, options: .atomic) }
         onPost?(shown)
         Task {
             let center = UNUserNotificationCenter.current()

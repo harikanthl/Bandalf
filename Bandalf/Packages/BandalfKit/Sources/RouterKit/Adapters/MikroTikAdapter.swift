@@ -19,7 +19,7 @@ public actor MikroTikAdapter: RouterAdapter {
     public init(_ c: RouterConnection) {
         self.c = c
         base = URL(string: c.host.hasPrefix("http") ? c.host : "https://\(c.host)")!.appending(path: "rest")
-        http = RouterHTTP(pinnedFingerprint: c.pinnedFingerprint)
+        http = RouterHTTP(pinnedFingerprint: c.pinnedFingerprint, host: c.host)
     }
 
     public nonisolated var certificateFingerprint: String? { http.lastSeenFingerprint }

@@ -9,6 +9,7 @@ public enum NetworkIntegrity {
     // MARK: Wi-Fi
 
     public struct WiFiState: Sendable, Equatable {
+        /// nil when macOS withholds it (this app has no Location permission): the evil-twin check can't run then.
         public var ssid: String?
         public var security: String
         public var rank: Int  // 0 open/WEP, 1 WPA/TKIP, 2 WPA2, 3 WPA3
@@ -65,6 +66,12 @@ public enum NetworkIntegrity {
                                fix: "If the router offers WPA2/WPA3 mixed mode, turn it on.", target: "Wi-Fi"))
         default: break
         }
+        if w.ssid == nil {
+            out.append(Finding(source: .router, rule: "wifi.eviltwin.unchecked", severity: .info,
+                               title: "Evil-twin check needs Location access",
+                               detail: "macOS only tells apps the Wi-Fi network's name when they have Location access, so Bandalf can't look for look-alike networks.",
+                               fix: "System Settings › Privacy & Security › Location Services › turn on Bandalf.", target: "Wi-Fi"))
+        }
         if w.twins > 0 {
             out.append(Finding(source: .router, rule: "wifi.eviltwin", severity: .high,
                                title: "An unprotected network is using your Wi-Fi's name",
@@ -77,28 +84,7 @@ public enum NetworkIntegrity {
 
     // MARK: DNS
 
-    /// Answers from the system resolver (whatever the router hands out) for a few names.
-    static func systemResolve(_ host: String) -> [String] {
-        var hints = addrinfo(ai_flags: 0, ai_family: AF_INET, ai_socktype: SOCK_STREAM, ai_protocol: 0, ai_addrlen: 0,
-                             ai_canonname: nil, ai_addr: nil, ai_next: nil)
-        var result: UnsafeMutablePointer<addrinfo>?
-        guard getaddrinfo(host, nil, &hints, &result) == 0, let first = result else { return [] }
-        defer { freeaddrinfo(first) }
-        var out: [String] = []
-        var p: UnsafeMutablePointer<addrinfo>? = first
-        while let ai = p {
-            if let sa = ai.pointee.ai_addr, ai.pointee.ai_family == AF_INET {
-                var addr = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
-                var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-                inet_ntop(AF_INET, &addr, &buf, socklen_t(INET_ADDRSTRLEN))
-                out.append(String(cString: buf))
-            }
-            p = ai.pointee.ai_next
-        }
-        return Array(Set(out)).sorted()
-    }
-
-    /// Private, loopback, link-local or unspecified: never a real answer for a public name.
+    /// Private, loopback, link-local, CGNAT or unspecified: never a real answer for a public name.
     static func isBogon(_ ip: String) -> Bool {
         let o = ip.split(separator: ".").compactMap { Int($0) }
         guard o.count == 4 else { return false }
@@ -111,22 +97,24 @@ public enum NetworkIntegrity {
         public var nxdomainRewritten: [String]
         /// Well-known public names answered with private addresses: answers are being forged.
         public var forged: [String: [String]]
+        /// The resolver didn't answer at all (nothing to judge).
+        public var unreachable: Bool = false
     }
 
-    public static func checkDNS() async -> DNSResult {
-        await withCheckedContinuation { cont in
-            DispatchQueue.global(qos: .utility).async {
-                let random = (0..<14).map { _ in "abcdefghijklmnopqrstuvwxyz0123456789".randomElement()! }
-                let fake = "bandalf-check-\(String(random)).com"
-                let rewritten = systemResolve(fake)
-                var forged: [String: [String]] = [:]
-                for name in ["www.apple.com", "www.google.com", "one.one.one.one", "www.wikipedia.org"] {
-                    let ips = systemResolve(name)
-                    if !ips.isEmpty, ips.allSatisfy(isBogon) { forged[name] = ips }
-                }
-                cont.resume(returning: DNSResult(nxdomainRewritten: rewritten, forged: forged))
+    /// Asks the network's own resolver (the router, `resolver`) directly, so a VPN, iCloud Private Relay or a DoH
+    /// profile on this Mac doesn't change the answer.
+    public static func checkDNS(resolver: String) async -> DNSResult {
+        let random = String((0..<14).map { _ in "abcdefghijklmnopqrstuvwxyz0123456789".randomElement()! })
+        guard let probe = await DNSQuery.a("bandalf-check-\(random).com", server: resolver) else {
+            return DNSResult(nxdomainRewritten: [], forged: [:], unreachable: true)
+        }
+        var forged: [String: [String]] = [:]
+        for name in ["www.apple.com", "www.google.com", "one.one.one.one", "www.wikipedia.org"] {
+            if let r = await DNSQuery.a(name, server: resolver), !r.addresses.isEmpty, r.addresses.allSatisfy(isBogon) {
+                forged[name] = r.addresses
             }
         }
+        return DNSResult(nxdomainRewritten: probe.rcode == 3 ? [] : probe.addresses, forged: forged)
     }
 
     public static func dnsFindings(_ r: DNSResult) -> [Finding] {
@@ -150,33 +138,44 @@ public enum NetworkIntegrity {
 
     // MARK: ARP
 
-    /// `arp -an` lines → IPv4 → MAC (incomplete entries dropped).
-    public static func parseARP(_ text: String) -> [String: String] {
+    /// The kernel's ARP table (IPv4 → MAC), read with `sysctl(NET_RT_FLAGS, RTF_LLINFO)` as `arp(8)` does, limited
+    /// to one interface when given (the one carrying the default route), so VPN and VM bridges don't mix in.
+    public static func readARP(interface: String? = nil) -> [String: String] {
+        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, AF_INET, NET_RT_FLAGS, RTF_LLINFO]
+        var length = 0
+        guard sysctl(&mib, u_int(mib.count), nil, &length, nil, 0) == 0, length > 0 else { return [:] }
+        var buffer = [UInt8](repeating: 0, count: length)
+        guard sysctl(&mib, u_int(mib.count), &buffer, &length, nil, 0) == 0 else { return [:] }
+        let wanted = interface.map { if_nametoindex($0) }.flatMap { $0 == 0 ? nil : UInt16($0) }
+        func roundup(_ a: Int) -> Int { a > 0 ? 1 + ((a - 1) | (MemoryLayout<UInt32>.size - 1)) : MemoryLayout<UInt32>.size }
+
         var out: [String: String] = [:]
-        for line in text.split(whereSeparator: \.isNewline) {
-            // ? (192.168.31.1) at 0:0:5e:0:53:1 on en0 ifscope [ethernet]
-            guard let open = line.firstIndex(of: "("), let close = line.firstIndex(of: ")"),
-                  let atRange = line.range(of: " at ") else { continue }
-            let ip = String(line[line.index(after: open)..<close])
-            let rest = line[atRange.upperBound...]
-            let mac = String(rest.prefix { $0 != " " })
-            guard mac.contains(":"), !mac.contains("incomplete") else { continue }
-            out[ip] = mac.split(separator: ":").map { $0.count == 1 ? "0\($0)" : String($0) }.joined(separator: ":").lowercased()
+        buffer.withUnsafeBytes { raw in
+            var offset = 0
+            while offset + MemoryLayout<rt_msghdr>.size <= length {
+                let header = raw.loadUnaligned(fromByteOffset: offset, as: rt_msghdr.self)
+                let messageLength = Int(header.rtm_msglen)
+                guard messageLength > 0 else { break }
+                defer { offset += messageLength }
+                let inetOffset = offset + MemoryLayout<rt_msghdr>.size
+                guard inetOffset + MemoryLayout<sockaddr_in>.size <= length else { break }
+                let inet = raw.loadUnaligned(fromByteOffset: inetOffset, as: sockaddr_in.self)
+                guard inet.sin_family == sa_family_t(AF_INET) else { continue }
+                let dlOffset = inetOffset + roundup(Int(inet.sin_len))
+                guard dlOffset + 8 <= length else { continue }
+                let dl = raw.loadUnaligned(fromByteOffset: dlOffset, as: sockaddr_dl.self)
+                guard dl.sdl_family == sa_family_t(AF_LINK), dl.sdl_alen == 6 else { continue }  // incomplete entries have no address
+                if let wanted, dl.sdl_index != wanted { continue }
+                let macStart = dlOffset + 8 + Int(dl.sdl_nlen)  // sdl_data begins 8 bytes in; the interface name precedes the address
+                guard macStart + 6 <= length else { continue }
+                let mac = (0..<6).map { String(format: "%02x", raw[macStart + $0]) }.joined(separator: ":")
+                var addr = inet.sin_addr
+                var text = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                inet_ntop(AF_INET, &addr, &text, socklen_t(INET_ADDRSTRLEN))
+                out[String(cString: text)] = mac
+            }
         }
         return out
-    }
-
-    public static func readARP() -> [String: String] {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/sbin/arp")
-        p.arguments = ["-an"]
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return [:] }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        return parseARP(String(decoding: data, as: UTF8.self))
     }
 
     /// Other addresses claiming the router's hardware address: the classic sign of ARP spoofing (a device

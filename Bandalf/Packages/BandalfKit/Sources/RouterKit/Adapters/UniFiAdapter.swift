@@ -23,19 +23,19 @@ public actor UniFiAdapter: RouterAdapter {
     public init(_ c: RouterConnection) {
         self.c = c
         base = URL(string: c.host.hasPrefix("http") ? c.host : "https://\(c.host)")!
-        http = RouterHTTP(pinnedFingerprint: c.pinnedFingerprint)
+        http = RouterHTTP(pinnedFingerprint: c.pinnedFingerprint, host: c.host)
     }
 
     public nonisolated var certificateFingerprint: String? { http.lastSeenFingerprint }
 
     public func snapshot() async throws -> RouterSnapshot {
-        let json = try await authed { try await self.http.json(self.request("proxy/network/api/s/default/stat/sta")) }
+        let json = try await authed { try await self.json(self.request("proxy/network/api/s/default/stat/sta")) }
         return RouterSnapshot(clients: Self.parseClients(json, at: Date()), wan: nil, lan: nil, takenAt: Date())
     }
 
     public func setPaused(_ id: DeviceID, paused: Bool) async throws {
         _ = try await authed {
-            try await self.http.json(self.request("proxy/network/api/s/default/cmd/stamgr", body: ["cmd": paused ? "block-sta" : "unblock-sta", "mac": id.mac]))
+            try await self.json(self.request("proxy/network/api/s/default/cmd/stamgr", body: ["cmd": paused ? "block-sta" : "unblock-sta", "mac": id.mac]))
         }
     }
 
@@ -58,6 +58,13 @@ public actor UniFiAdapter: RouterAdapter {
         let (_, response) = try await http.send(request("api/auth/login", body: ["username": c.username, "password": password, "remember": false]))
         csrf = response.value(forHTTPHeaderField: "x-csrf-token") ?? response.value(forHTTPHeaderField: "x-updated-csrf-token")
         loggedIn = true
+    }
+
+    /// JSON from the console, picking up a rotated CSRF token (`X-Updated-CSRF-Token`) on the way.
+    private func json(_ r: URLRequest) async throws -> Any {
+        let (data, response) = try await http.send(r)
+        if let rotated = response.value(forHTTPHeaderField: "x-updated-csrf-token") { csrf = rotated }
+        do { return try JSONSerialization.jsonObject(with: data) } catch { throw RouterError.malformedResponse("expected JSON") }
     }
 
     private func request(_ path: String, body: [String: Any]? = nil) -> URLRequest {

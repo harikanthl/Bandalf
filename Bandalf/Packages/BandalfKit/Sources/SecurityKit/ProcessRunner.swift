@@ -47,6 +47,7 @@ public enum ProcessRunner {
         FileManager.default.createFile(atPath: outURL.path, contents: nil)
         FileManager.default.createFile(atPath: errURL.path, contents: nil)
         let out = try FileHandle(forWritingTo: outURL), err = try FileHandle(forWritingTo: errURL)
+        defer { try? out.close(); try? err.close() }
 
         let process = Process()
         process.executableURL = executable
@@ -71,10 +72,11 @@ public enum ProcessRunner {
             guard let first = try await group.next() else { return -1 }
             if let status = first { return status }
             process.terminate()
+            // A tool that ignores SIGTERM gets SIGKILL after a grace period, so the group (and the caller) can finish.
+            let pid = process.processIdentifier
+            DispatchQueue.global().asyncAfter(deadline: .now() + 3) { if process.isRunning { kill(pid, SIGKILL) } }
             throw ToolError.timedOut(tool: executable.lastPathComponent, seconds: Int(timeout.components.seconds))
         }
-        try? out.close()
-        try? err.close()
         let stderr = (try? String(contentsOf: errURL, encoding: .utf8)) ?? ""
         return Result(status: status, stdout: (try? Data(contentsOf: outURL)) ?? Data(), stderr: stderr)
     }

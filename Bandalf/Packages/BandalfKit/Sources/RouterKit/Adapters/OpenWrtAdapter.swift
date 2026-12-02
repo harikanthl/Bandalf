@@ -22,7 +22,7 @@ public actor OpenWrtAdapter: RouterAdapter {
     public init(_ c: RouterConnection) {
         self.c = c
         base = URL(string: c.host.hasPrefix("http") ? c.host : "http://\(c.host)")!
-        http = RouterHTTP(pinnedFingerprint: c.pinnedFingerprint)
+        http = RouterHTTP(pinnedFingerprint: c.pinnedFingerprint, host: c.host)
     }
 
     public nonisolated var certificateFingerprint: String? { http.lastSeenFingerprint }

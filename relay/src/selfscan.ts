@@ -15,25 +15,47 @@ export function choosePorts(body: unknown): number[] {
   return ports.slice(0, MAX_PORTS);
 }
 
+/** Workers allow six simultaneous outbound connections; more would queue and their timers would expire unfairly. */
+const CONCURRENCY = 6;
+
 async function probe(ip: string, port: number): Promise<boolean> {
   const hostname = ip.includes(":") ? `[${ip}]` : ip;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const socket = connect({ hostname, port });
-    const timeout = new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), TIMEOUT_MS));
+    // The clock starts with this attempt, not before it was scheduled.
+    const timeout = new Promise<"timeout">((resolve) => { timer = setTimeout(() => resolve("timeout"), TIMEOUT_MS); });
     const result = await Promise.race([socket.opened.then(() => "open" as const), timeout]);
     socket.close().catch(() => {});
     return result === "open";
   } catch {
     return false;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
+}
+
+/** Runs `work` over `items` with at most `limit` in flight, keeping results in input order. */
+export async function pool<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await work(items[i]);
+    }
+  });
+  await Promise.all(runners);
+  return results;
 }
 
 export async function selfScan(request: Request): Promise<Response> {
   const ip = request.headers.get("cf-connecting-ip") ?? "";
   if (!ip) return new Response(JSON.stringify({ error: "no caller address" }), { status: 400, headers: { "content-type": "application/json" } });
   const ports = choosePorts(await request.json().catch(() => ({})));
-  const results = await Promise.all(ports.map(async (port) => ({ port, open: await probe(ip, port) })));
-  return new Response(JSON.stringify({ ip, open: results.filter((r) => r.open).map((r) => r.port), checked: ports }), {
+  const open = await pool(ports, CONCURRENCY, async (port) => ((await probe(ip, port)) ? port : null));
+  // IPv6 has no NAT: an IPv6 caller is this Mac (or whichever device made the request), not the router.
+  return new Response(JSON.stringify({ ip, family: ip.includes(":") ? 6 : 4, open: open.filter((p) => p !== null), checked: ports }), {
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });
 }

@@ -17,6 +17,7 @@ final class AppState {
     let digest: DigestCenter
     let remote: RemoteAccess
     let lab: RouterLab
+    let health: HealthCenter
     let learner: RouterLearner
 
     init() {
@@ -32,8 +33,13 @@ final class AppState {
         // One-time migration from the first build's JSON ledger.
         let legacy = dir.appending(path: "ledger.json")
         if FileManager.default.fileExists(atPath: legacy.path) {
-            try? store.importLedger(LedgerStore().load())
-            try? FileManager.default.moveItem(at: legacy, to: dir.appending(path: "ledger.imported.json"))
+            do {
+                try store.importLedger(LedgerStore().load())
+                try FileManager.default.moveItem(at: legacy, to: dir.appending(path: "ledger.imported.json"))
+            } catch {
+                // Left in place to retry next launch; the history isn't lost.
+                NSLog("Bandalf: couldn't import the old usage ledger yet: %@", String(describing: error))
+            }
         }
         monitor = Monitor(store: store, alerts: alerts)
         security = SecurityCenter(store: store, alerts: alerts)
@@ -51,6 +57,9 @@ final class AppState {
         security.outsideScan = { await remote.selfScan() }
         // Teaching Bandalf new routers: the lab's tools for any agent, and Bandalf's own learner.
         lab = RouterLab(monitor: monitor, registry: tools)
+        health = HealthCenter(monitor: monitor, alerts: alerts)
+        tools.health = health
+        digest.health = health
         learner = RouterLearner(registry: tools, chat: chat)
         // The notch island (or a top-centre pill on Macs without a notch).
         island = IslandController(monitor: monitor, security: security, alerts: alerts)
@@ -94,6 +103,7 @@ struct BandalfMacApp: App {
                 .environment(app.chat)
                 .environment(app.digest)
                 .environment(app.remote)
+                .environment(app.health)
         }
         .defaultSize(width: 1080, height: 760)
         .defaultLaunchBehavior(.suppressed)

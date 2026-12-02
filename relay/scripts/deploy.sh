@@ -6,12 +6,15 @@
 #   1. Logs you in to Cloudflare (wrangler opens the browser) if you aren't already.
 #   2. Creates the KV namespace the OAuth server needs (once).
 #   3. Makes two random 32-byte secrets (agent root, bearer root) on first deploy and stores them as Worker
-#      secrets. The agent root is also kept in your login Keychain so re-running this keeps the same pairing.
+#      secrets. The agent root is also kept in ~/.config/bandalf/relay-agent-root (readable only by you), so
+#      re-running this keeps the same pairing. Secrets never appear on a command line (where `ps` could see them).
 #   4. Deploys the Worker as `bandalf-relay` and sets PUBLIC_URL to its workers.dev address.
 # Nothing secret is written to the repo.
 set -eu
 cd "$(dirname "$0")/.."
-KC_SERVICE="com.harikanthlingutla.Bandalf.relay-deploy"
+ROOT_FILE="$HOME/.config/bandalf/relay-agent-root"
+umask 077
+mkdir -p "$(dirname "$ROOT_FILE")"
 
 command -v npx >/dev/null || { echo "Needs Node.js (https://nodejs.org) for wrangler."; exit 1; }
 [ -d node_modules ] || npm ci --silent
@@ -25,13 +28,15 @@ if [ -z "$KV_ID" ]; then
 fi
 [ -n "$KV_ID" ] || { echo "Couldn't create the KV namespace."; exit 1; }
 
-# Secrets: reuse the agent root from the Keychain if this Mac deployed before.
-AGENT_ROOT=$(security find-generic-password -s "$KC_SERVICE" -a agent-root -w 2>/dev/null || true)
+# Secrets: reuse the agent root if this Mac deployed before.
 FIRST=0
-if [ -z "$AGENT_ROOT" ]; then
+if [ -s "$ROOT_FILE" ]; then
+  AGENT_ROOT=$(cat "$ROOT_FILE")
+else
   AGENT_ROOT=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=')
   BEARER_ROOT=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=')
-  security add-generic-password -U -s "$KC_SERVICE" -a agent-root -w "$AGENT_ROOT"
+  printf '%s' "$AGENT_ROOT" > "$ROOT_FILE"
+  chmod 600 "$ROOT_FILE"
   FIRST=1
 fi
 
@@ -51,7 +56,7 @@ fi
 # Again with the real public address (OAuth metadata names it).
 npx wrangler deploy --config "$CONFIG" --var "PUBLIC_URL:$URL" >/dev/null
 
-CODE=$(node -e 'process.stdout.write("bandalf-relay:"+Buffer.from(JSON.stringify({url:process.argv[1],root:process.argv[2]})).toString("base64url"))' "$URL" "$AGENT_ROOT")
+CODE=$(AGENT_ROOT="$AGENT_ROOT" node -e 'process.stdout.write("bandalf-relay:"+Buffer.from(JSON.stringify({url:process.argv[1],root:process.env.AGENT_ROOT})).toString("base64url"))' "$URL")
 printf '%s' "$CODE" | pbcopy 2>/dev/null || true
 echo
 echo "Relay is live at $URL"

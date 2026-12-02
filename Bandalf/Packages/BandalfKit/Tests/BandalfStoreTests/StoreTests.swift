@@ -85,4 +85,45 @@ import Testing
         try s.finishScan(b, source: .nuclei, findings: [], error: "nuclei timed out")
         #expect(try s.openFindings().count == 1)
     }
+
+    @Test func checksSharingASourceDontResolveEachOther() throws {
+        let store = try BandalfStore.inMemory()
+        let pw = Finding(source: .router, rule: "router.password.weak", severity: .high, title: "weak", detail: "", target: "r")
+        let dns = Finding(source: .router, rule: "dns.forged", severity: .high, title: "dns", detail: "", target: "DNS")
+        let s1 = try store.beginScan(tool: "router-password")
+        #expect(try store.finishScan(s1, source: .router, findings: [pw]) == [pw.id])
+        let s2 = try store.beginScan(tool: "dns")
+        #expect(try store.finishScan(s2, source: .router, findings: [dns]) == [dns.id])
+        // Both stay open: the DNS check didn't resolve the password finding.
+        #expect(Set(try store.openFindings().map(\.id)) == [pw.id, dns.id])
+        // The next password scan sees it again: not "new".
+        let s3 = try store.beginScan(tool: "router-password")
+        #expect(try store.finishScan(s3, source: .router, findings: [pw]).isEmpty)
+        // A clean DNS check resolves only the DNS finding.
+        let s4 = try store.beginScan(tool: "dns")
+        _ = try store.finishScan(s4, source: .router, findings: [])
+        #expect(try store.openFindings().map(\.id) == [pw.id])
+    }
+
+    @Test func gapsAreSpreadAndPartsAddUp() {
+        let now = Date(timeIntervalSince1970: 1_800_003_000)
+        let bucket = Int64(now.timeIntervalSince1970) / 300 * 300
+        let parts = BandalfStore.spread(ByteCounters(download: 1_000_003, upload: 7), from: now - 3600, to: now, bucket: bucket)
+        #expect(parts.count == 12)
+        #expect(parts.reduce(UInt64(0)) { $0 + $1.1.download } == 1_000_003)
+        #expect(parts.reduce(UInt64(0)) { $0 + $1.1.upload } == 7)
+        #expect(BandalfStore.spread(ByteCounters(download: 5, upload: 0), from: now - 60, to: now, bucket: bucket).count == 1)
+    }
+
+    @Test func dailySeriesFollowsCalendarDays() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "America/New_York")!
+        let store = try BandalfStore.inMemory()
+        // 2026-03-08 is 23 hours long in New York (DST starts).
+        let start = cal.date(from: DateComponents(year: 2026, month: 3, day: 7))!
+        let end = cal.date(from: DateComponents(year: 2026, month: 3, day: 10))!
+        let days = try store.dailySeries(in: DateInterval(start: start, end: end), calendar: cal)
+        #expect(days.map { cal.component(.day, from: $0.start) } == [7, 8, 9])
+        #expect(days.allSatisfy { cal.component(.hour, from: $0.start) == 0 })
+    }
 }

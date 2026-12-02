@@ -16,12 +16,13 @@ public actor FritzBoxAdapter: RouterAdapter {
 
     private let base: URL
     private let c: RouterConnection
-    private let http = RouterHTTP(pinnedFingerprint: nil)
+    private let http: RouterHTTP
     private var ipByID: [DeviceID: String] = [:]
     private var credentialSet = false
 
     public init(_ c: RouterConnection) {
         self.c = c
+        http = RouterHTTP(pinnedFingerprint: nil, host: c.host)
         let host = c.host.replacingOccurrences(of: "http://", with: "").replacingOccurrences(of: "https://", with: "")
         base = URL(string: "http://\(host.contains(":") ? host : host + ":49000")")!
     }
@@ -77,24 +78,25 @@ public actor FritzBoxAdapter: RouterAdapter {
         s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
     }
 
-    /// `<NewX>value</NewX>` pairs from a SOAP response.
+    /// The output arguments (`New…` elements) of a SOAP response.
     static func values(_ xml: String) -> [String: String] {
+        guard let doc = XMLTree.parse(Data(xml.utf8)), let body = doc.first("Body") else { return [:] }
         var out: [String: String] = [:]
-        let pattern = /<(New[A-Za-z0-9_\-]+)>([^<]*)<\/\1>/
-        for m in xml.matches(of: pattern) { out[String(m.1)] = String(m.2) }
+        func walk(_ n: XMLTree.Node) {
+            if n.name.hasPrefix("New"), n.children.isEmpty { out[n.name] = n.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            n.children.forEach(walk)
+        }
+        walk(body)
         return out
     }
 
+    /// The `devicehostlist.lua` XML: active devices only.
     static func parseHostList(_ xml: String) -> [ClientSnapshot] {
-        xml.components(separatedBy: "<Item>").dropFirst().compactMap { item in
-            func tag(_ name: String) -> String? {
-                guard let a = item.range(of: "<\(name)>"), let b = item.range(of: "</\(name)>", range: a.upperBound..<item.endIndex) else { return nil }
-                let v = item[a.upperBound..<b.lowerBound].trimmingCharacters(in: .whitespaces)
-                return v.isEmpty ? nil : v
-            }
-            guard let id = DeviceID(mac: tag("MACAddress") ?? ""), tag("Active") == "1" else { return nil }
-            let type = tag("InterfaceType") ?? ""
-            return ClientSnapshot(id: id, hostname: realName(tag("HostName")), ipv4: tag("IPAddress"),
+        guard let doc = XMLTree.parse(Data(xml.utf8)) else { return [] }
+        return doc.all("Item").compactMap { item in
+            guard let id = DeviceID(mac: item.value("MACAddress") ?? ""), item.value("Active") == "1" else { return nil }
+            let type = item.value("InterfaceType") ?? ""
+            return ClientSnapshot(id: id, hostname: realName(item.value("HostName")), ipv4: item.value("IPAddress"),
                                   medium: type.contains("802.11") ? .wifi(band: nil) : type == "Ethernet" ? .wired : .unknown)
         }
     }

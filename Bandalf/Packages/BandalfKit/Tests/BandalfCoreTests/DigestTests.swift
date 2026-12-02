@@ -32,6 +32,13 @@ import Testing
         #expect(n.points.contains("New on your network: Samsung phone."))
     }
 
+    @Test func outagesAreSummarised() {
+        var i = input()
+        let s = Date(timeIntervalSince1970: 1_799_950_000)
+        i.outagesYesterday = [Outage(start: s, end: s + 600, cause: .internet), Outage(start: s + 3600, end: s + 3900, cause: .internet)]
+        #expect(Digest.build(i).points.contains("The internet was down 2 times yesterday, 15 min in total (provider side)."))
+    }
+
     @Test func unlimitedPlan() {
         #expect(Digest.build(input(cap: nil)).points[1] == "This cycle so far: 120 GB.")
     }

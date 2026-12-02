@@ -19,6 +19,7 @@ struct SetupView: View {
     @State private var working = false
     @State private var error: String?
     @State private var detection: RouterDetect.Result?
+    @State private var community: RecipeCatalog.Entry?
     @State private var detecting = false
     @Environment(RouterLearner.self) private var learner
     @Environment(ChatModel.self) private var chat
@@ -216,6 +217,8 @@ struct SetupView: View {
         defer { detecting = false }
         let f = await RouterDetect.fingerprint(host: config.host)
         let result = RouterDetect.classify(f, recipes: RecipeStore.all())
+        // Not known here: someone may already have taught Bandalf this router. Offered, never installed silently.
+        if result == .unknown || result == .upnpOnly { community = await RecipeCatalog.match(for: f) }
         detection = result
         guard !monitor.config.isConfigured else { return }
         switch result {
@@ -259,6 +262,26 @@ struct SetupView: View {
     /// Unknown router: start with UPnP, and let AI learn the rest.
     private var teachBox: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let community {
+                HStack {
+                    Text("Someone already taught Bandalf this router: \(community.name).").font(.caption).foregroundStyle(Palette.ink)
+                    Spacer()
+                    Button("Use it") {
+                        Task {
+                            do {
+                                let r = try await RecipeCatalog.install(community)
+                                config.kind = .recipe
+                                config.recipeName = r.name
+                                detection = .recipe(r.name)
+                            } catch { self.error = error.localizedDescription }
+                        }
+                    }
+                    .buttonStyle(ChipButtonStyle(prominent: true))
+                }
+                Text("From the signed community catalog; it only reads, and you can switch back any time.")
+                    .font(.caption2).foregroundStyle(Palette.inkFaint)
+                Divider()
+            }
             Text("Let AI learn it").font(.caption.weight(.semibold)).foregroundStyle(Palette.ink)
             Text("Bandalf's learner reads your router's admin pages (read-only, on your network only) to work out how to list devices, then asks you before saving what it learned. Enter the router's admin login above first.")
                 .font(.caption2).foregroundStyle(Palette.inkFaint).fixedSize(horizontal: false, vertical: true)

@@ -27,15 +27,15 @@ import Testing
     }
 
     @Test func ssdpLocationAndDescription() throws {
-        let response = "HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nLOCATION: http://192.0.2.7:8008/ssdp/device-desc.xml\r\nST: upnp:rootdevice\r\n\r\n"
-        #expect(SSDPScan.location(response)?.absoluteString == "http://192.0.2.7:8008/ssdp/device-desc.xml")
+        let response = "HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nlocation: http://192.0.2.7:8008/ssdp/device-desc.xml\r\nST: upnp:rootdevice\r\n\r\n"
+        #expect(SSDP.header("LOCATION", in: response) == "http://192.0.2.7:8008/ssdp/device-desc.xml")
         let xml = Data("""
         <root><device><deviceType>urn:dial-multiscreen-org:device:dial:1</deviceType>
-        <friendlyName>Living Room TV</friendlyName><manufacturer>Google Inc.</manufacturer>
+        <friendlyName>Living Room TV &amp; Speakers</friendlyName><manufacturer>Google Inc.</manufacturer>
         <modelName>Chromecast</modelName></device></root>
         """.utf8)
         let d = try #require(SSDPScan.describe(xml))
-        #expect(d.friendlyName == "Living Room TV")
+        #expect(d.friendlyName == "Living Room TV & Speakers")
         #expect(d.modelName == "Chromecast")
     }
 

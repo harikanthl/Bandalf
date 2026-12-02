@@ -28,6 +28,8 @@ final class DigestCenter {
     @ObservationIgnored private let chat: ChatModel
     @ObservationIgnored private let d = UserDefaults.standard
     @ObservationIgnored private var loop: Task<Void, Never>?
+    /// Set once health monitoring exists (it's built after the digest).
+    @ObservationIgnored weak var health: HealthCenter?
 
     private enum Keys {
         static let enabled = "digest.enabled", hour = "digest.hour", ai = "digest.ai", history = "digest.history"
@@ -44,7 +46,8 @@ final class DigestCenter {
         if let data = d.data(forKey: Keys.history), let saved = try? JSONDecoder().decode([Digest].self, from: data) { history = saved }
         loop = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.sendIfDue()
+                guard let self else { return }
+                await self.sendIfDue()
                 try? await Task.sleep(for: .seconds(600))
             }
         }
@@ -92,11 +95,12 @@ final class DigestCenter {
         let daysLeft = max(0, Int(ceil(monitor.cyclePeriod.end.timeIntervalSince(now) / 86_400)))
         let posture = security.posture(untrustedDevices: monitor.untrusted.count)
         let alertCount = alerts.recent.filter { yesterday.contains($0.at) }.count
+        let outages = health?.outages.filter { yesterday.contains($0.start) } ?? []
         return Digest.build(.init(
             day: now, yesterday: byDevice.values.reduce(.zero, +), topDevices: Array(top), cycleUsed: monitor.cycleTotal.total,
             cap: monitor.config.cycle.capBytes, projected: f.projectedTotal, capReachedAt: f.capReachedAt, daysLeft: daysLeft,
             newDevices: newNames, untrustedDevices: monitor.untrusted.count, securityHeadline: posture.headline,
-            securityNeedsAction: posture.level == .act, alertsYesterday: alertCount))
+            securityNeedsAction: posture.level == .act, alertsYesterday: alertCount, outagesYesterday: outages))
     }
 
     private func notify(_ digest: Digest) async {

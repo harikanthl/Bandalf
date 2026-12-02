@@ -57,6 +57,38 @@ extension ToolRegistry {
                           return "The router is restarting. Bandalf reconnects when it's back."
                       },
 
+            AgentTool(name: "connection_health", title: "Connection health",
+                      description: "Is the internet up right now (and if not, whether it's the router or the provider), uptime over the last 7 days, recent outages with causes and durations, the latest speed test (download, upload, responsiveness, latency), and whether this Mac's DNS blocks malware.",
+                      readOnly: true) { [unowned self] _ in
+                          guard let h = health else { throw ToolError("Health monitoring isn't running.") }
+                          var out: [String: Any] = ["uptime_7_days": h.uptime(), "dns_servers": h.dnsServers, "dns_blocks_malware": h.dnsProtected]
+                          out["now"] = h.current.map { ["down": true, "cause": $0.cause.rawValue, "since": ISO8601DateFormatter().string(from: $0.start)] as [String: Any] }
+                              ?? ["down": false]
+                          out["recent_outages"] = h.outages.prefix(10).map { ["start": ISO8601DateFormatter().string(from: $0.start), "minutes": Int(($0.duration ?? 0) / 60), "cause": $0.cause.rawValue] as [String: Any] }
+                          if let s = h.speeds.first {
+                              out["last_speed_test"] = ["at": ISO8601DateFormatter().string(from: s.at), "download": SpeedResult.mbps(s.downloadBps),
+                                                        "upload": SpeedResult.mbps(s.uploadBps), "responsiveness_rpm": s.responsivenessRPM ?? NSNull(),
+                                                        "latency_ms": s.baseRTTms ?? NSNull()] as [String: Any]
+                          }
+                          return out
+                      },
+
+            AgentTool(name: "run_speed_test", title: "Run a speed test",
+                      description: "Measure download, upload and responsiveness now with Apple's networkQuality (about 20 seconds; uses roughly 50–300 MB of the plan, so the person approves it).",
+                      confirm: true) { [unowned self] _ in
+                          guard let h = health else { throw ToolError("Health monitoring isn't running.") }
+                          if let error = await h.runSpeedTest() { throw ToolError(error) }
+                          guard let s = h.speeds.first else { throw ToolError("No result.") }
+                          return "Download \(SpeedResult.mbps(s.downloadBps)), upload \(SpeedResult.mbps(s.uploadBps)), responsiveness \(Int(s.responsivenessRPM ?? 0)) RPM (\(s.responsivenessLabel ?? "?")), latency \(Int(s.baseRTTms ?? 0)) ms."
+                      },
+
+            AgentTool(name: "mac_app_usage", title: "Apps using the network on this Mac",
+                      description: "Which apps on this Mac sent and received the most data today (from macOS nettop; includes local-network traffic).",
+                      readOnly: true) { [unowned self] _ in
+                          guard let h = health else { throw ToolError("Health monitoring isn't running.") }
+                          return ["apps": h.topApps.prefix(15).map { ["app": $0.name, "usage": Self.bytes($0.bytes)] as [String: Any] }]
+                      },
+
             AgentTool(name: "daily_digest", title: "Daily digest",
                       description: "Today's summary of the home network in a few plain lines: yesterday's data and the busiest devices, the plan and forecast, devices that joined, and the security state. Good for 'how's my network doing' or a morning check.",
                       readOnly: true) { [unowned self] _ in
