@@ -89,7 +89,17 @@ public enum KeychainService {
         attributes[kSecValueData as String] = data
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
 
-        return SecItemAdd(attributes as CFDictionary, nil)
+        let status = SecItemAdd(attributes as CFDictionary, nil)
+        // Bandalf (2026-12-02): the data-protection keychain needs an application-identifier entitlement, which
+        // only a provisioning profile gives a Mac app. Development builds (and Developer ID builds without a
+        // profile) get `errSecMissingEntitlement` (-34018): keep the key in the login keychain instead, where
+        // the rest of Bandalf's secrets live. `get` and `has` look in both.
+        guard status == errSecMissingEntitlement else { return status }
+        var legacy = legacyQuery(for: account)
+        legacy[kSecValueData as String] = data
+        legacy[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        legacy[kSecAttrLabel as String] = "Bandalf — \(account)"
+        return SecItemAdd(legacy as CFDictionary, nil)
     }
 
     /// A sentence for an `OSStatus`, with the code kept in it — the code is what a search finds.
@@ -101,15 +111,18 @@ public enum KeychainService {
     /// Load a secret, or nil if absent. Reached only on a real user action that
     /// needs the key — never on passive status checks (see `has`).
     public static func get(_ account: String) -> String? {
-        var query = query(for: account)
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-
-        var result: AnyObject?
-        if SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-           let data = result as? Data,
-           let string = String(data: data, encoding: .utf8) {
-            return string
+        // The data-protection keychain first; then the login keychain (where `store` falls back without the
+        // entitlement).
+        for base in [query(for: account), legacyQuery(for: account)] {
+            var query = base
+            query[kSecReturnData as String] = true
+            query[kSecMatchLimit as String] = kSecMatchLimitOne
+            var result: AnyObject?
+            if SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+               let data = result as? Data,
+               let string = String(data: data, encoding: .utf8) {
+                return string
+            }
         }
         return nil
     }
@@ -121,9 +134,11 @@ public enum KeychainService {
     /// the macOS "wants to use your confidential information" prompt; an existence
     /// check does not. Status/readiness callers must stay prompt-free.
     public static func has(_ account: String) -> Bool {
-        var query = query(for: account)
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+        [query(for: account), legacyQuery(for: account)].contains { base in
+            var query = base
+            query[kSecMatchLimit as String] = kSecMatchLimitOne
+            return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+        }
     }
 
     @discardableResult
@@ -138,7 +153,9 @@ public enum KeychainService {
         // Delete from BOTH keychains so a stale legacy copy can't resurface.
         let status = SecItemDelete(query(for: account) as CFDictionary)
         let legacyStatus = SecItemDelete(legacyQuery(for: account) as CFDictionary)
-        for candidate in [status, legacyStatus] where candidate != errSecSuccess && candidate != errSecItemNotFound {
+        // Without the entitlement the data-protection keychain can't hold anything of ours: not a failure.
+        for candidate in [status, legacyStatus]
+        where candidate != errSecSuccess && candidate != errSecItemNotFound && candidate != errSecMissingEntitlement {
             return candidate
         }
         return errSecSuccess

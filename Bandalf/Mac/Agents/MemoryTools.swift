@@ -105,7 +105,7 @@ extension ToolRegistry {
     }
 
     private func identity(_ r: Monitor.Row) -> [String: Any] {
-        var d: [String: Any] = ["id": Self.publicID(r.id), "name": Self.screened(r.name), "online": r.isOnline, "wired": r.isWired,
+        var d: [String: Any] = ["id": Self.publicID(r.id), "name": Self.screened(r.name), "online": onlineState(r), "wired": r.isWired,
                                 "trusted_by_the_person": !monitor.untrusted.contains { $0.id == r.id }, "private_address": r.id.isPrivateAddress]
         if let ip = r.ipv4 { d["ipv4"] = ip }
         if let p = r.profile {

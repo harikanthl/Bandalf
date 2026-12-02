@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import AppKit
 import BandalfCore
 import BandalfStore
 import Discovery
@@ -91,6 +92,8 @@ final class Monitor {
     @ObservationIgnored let ouiRegistry = OUIRegistry(cacheDirectory: Monitor.supportDirectory)
     static let discoveryInterval: TimeInterval = 30 * 60
 
+    @ObservationIgnored private var quitObserver: NSObjectProtocol?
+
     init(store: BandalfStore, alerts: AlertCenter) {
         self.store = store
         self.alerts = alerts
@@ -100,6 +103,10 @@ final class Monitor {
         trusted = Set((UserDefaults.standard.stringArray(forKey: "trust.devices") ?? []).compactMap(DeviceID.init(mac:)))
         scheduleRefreshViews()
         if config.isConfigured { start() }
+        quitObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
+                                                              queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { Self.signOutOnQuit(self?.adapter) }
+        }
     }
 
     // MARK: Lifecycle
@@ -210,8 +217,38 @@ final class Monitor {
             await adapter.logout()   // reconfigured mid-poll: not a failure
         } catch {
             await adapter.logout()
-            phase = .failed(String(describing: error))
+            phase = .failed(Self.explain(error))
         }
+    }
+
+    /// One short sentence for the menu and the setup page; the router's own code stays in `String(describing:)`.
+    static func explain(_ error: Error) -> String {
+        switch error as? RouterError {
+        case .sessionBusy?:
+            "Someone else is signed in to the router (its web page, or another copy of Bandalf). Retrying every minute."
+        case .badCredentials(let code, _)? where code == "NO_PASSWORD":
+            "No router password is saved. Open settings to add it."
+        case .badCredentials?:
+            "The router didn't accept the username or password."
+        case .unreachable?:
+            "Can't reach the router. Is this Mac on the home network?"
+        case .untrustedCertificate?:
+            "The router's certificate changed. Check it in settings before trusting it."
+        default:
+            String(describing: error)
+        }
+    }
+
+    /// Sign out of the router when Bandalf quits: routers that allow one admin at a time would otherwise refuse the
+    /// next copy (or the router's own page) until the session times out. Waits up to two seconds.
+    nonisolated static func signOutOnQuit(_ adapter: (any RouterAdapter)?) {
+        guard let adapter else { return }
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            await adapter.logout()
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + 2)
     }
 
     // MARK: Views

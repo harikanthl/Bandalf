@@ -89,6 +89,9 @@ public enum RouterError: Error, Sendable, Equatable, CustomStringConvertible {
     case rpc(code: String, message: String)
     case malformedResponse(String)
     case unsupported(String)
+    /// The router allows one admin at a time and someone else has it: its own web page in a browser, or another
+    /// copy of Bandalf. Not a wrong password; it clears when that session ends or times out.
+    case sessionBusy(code: String)
 
     public var description: String {
         switch self {
@@ -99,6 +102,7 @@ public enum RouterError: Error, Sendable, Equatable, CustomStringConvertible {
         case .rpc(let code, let message): "Router error \(code): \(message)"
         case .malformedResponse(let why): "Unexpected router response: \(why)"
         case .unsupported(let why): why
+        case .sessionBusy: "Someone else is signed in to the router (its web page, or another copy of Bandalf). It allows one admin at a time; Bandalf tries again every minute."
         }
     }
 }

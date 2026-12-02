@@ -297,13 +297,18 @@ private struct StatusBar: View {
     let onSettings: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
             Circle().fill(dotColor).frame(width: 7, height: 7)
+                .padding(.top, 4)   // centred on the first line of text
             statusText
                 .font(.caption)
                 .foregroundStyle(Palette.inkMuted)
-                .lineLimit(1)
-            Spacer()
+                // A problem can take a few lines; it wraps at word boundaries within the row instead of being cut.
+                .lineLimit(3)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
             Button { openWindow(id: "main"); NSApp.activate() } label: { Image(systemName: "macwindow") }
                 .help("Open Bandalf")
             Button { monitor.refreshNow() } label: { Image(systemName: "arrow.clockwise") }

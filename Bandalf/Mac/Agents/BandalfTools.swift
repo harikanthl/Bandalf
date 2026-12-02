@@ -208,6 +208,12 @@ extension ToolRegistry {
         let named = rows.filter { $0.name.localizedCaseInsensitiveCompare(reference) == .orderedSame }
         if named.count == 1 { return named[0] }
         if named.count > 1 { throw ToolError("More than one device is called \"\(reference)\": pass its id from list_devices.") }
+        // "Mac mini" for a device named "Mac", or "Sony" for "Sony TV": a match in either direction, if only one.
+        let partial = rows.filter { r in
+            let name = r.name.lowercased(), ref = reference.lowercased()
+            return ref.count >= 3 && (name.contains(ref) || (name.count >= 3 && ref.contains(name)))
+        }
+        if partial.count == 1 { return partial[0] }
         throw ToolError("No device \"\(reference)\". list_devices shows the ids and names.")
     }
 
@@ -295,8 +301,15 @@ extension ToolRegistry {
     /// withheld in place.
     static func screenedText(_ s: String) -> String { UntrustedText.neutralize(String(s.prefix(1_000))) }
 
+    /// Online, offline, or unknown while Bandalf can't read the router (a device isn't offline because the router
+    /// refused a login).
+    func onlineState(_ r: Monitor.Row) -> Any {
+        if case .live = monitor.phase { return r.isOnline }
+        return "unknown: Bandalf can't read the router right now"
+    }
+
     private func device(_ r: Monitor.Row) -> [String: Any] {
-        var d: [String: Any] = ["id": Self.publicID(r.id), "name": Self.screened(r.name), "online": r.isOnline, "wired": r.isWired,
+        var d: [String: Any] = ["id": Self.publicID(r.id), "name": Self.screened(r.name), "online": onlineState(r), "wired": r.isWired,
                                 "metered": r.isMeasured, "today": Self.bytes(r.today), "cycle": Self.bytes(r.cycle),
                                 "private_address": r.id.isPrivateAddress]
         if let ip = r.ipv4 { d["ipv4"] = ip }

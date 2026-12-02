@@ -108,6 +108,10 @@ func medium(_ m: LinkMedium) -> String {
     }
 }
 
+if CommandLine.arguments.dropFirst().first == "chat" {
+    exit(await runChat(Array(CommandLine.arguments.dropFirst(2))))
+}
+
 if CommandLine.arguments.dropFirst().first == "sentinel" {
     await runSentinel(Array(CommandLine.arguments.dropFirst(2)))
     exit(0)

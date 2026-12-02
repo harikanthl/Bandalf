@@ -149,6 +149,8 @@ public actor JioAirFiberAdapter: RouterAdapter {
         do {
             result = try await call("login", params: JioLoginParams(username: username, password: try await password()))
         } catch RouterError.rpc(let code, let message) {
+            // One admin at a time: a session held elsewhere isn't a wrong password.
+            if code.uppercased().contains("DUPLICATE") { throw RouterError.sessionBusy(code: code) }
             throw RouterError.badCredentials(code: code, message: message)
         }
         guard let token = result?.token, !token.isEmpty else {
