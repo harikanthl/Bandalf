@@ -90,3 +90,28 @@ import Testing
         #expect(f.first?.severity == .high && f.first?.evidence == ["9 entries, first break at 4"])
     }
 }
+
+@Suite struct AttackMappingTests {
+    func f(_ source: FindingSource, _ rule: String, cves: [String] = []) -> Finding {
+        Finding(source: source, rule: rule, severity: .medium, title: "t", detail: "d", target: "192.0.2.1", cves: cves)
+    }
+
+    @Test func eachCheckMapsToVerifiedTechniques() {
+        #expect(AttackMapping.techniques(for: f(.router, "arp.spoof")).map(\.id) == ["T1557.002"])
+        #expect(AttackMapping.techniques(for: f(.router, "dhcp.rogue")).map(\.id) == ["T1557.003"])
+        #expect(AttackMapping.techniques(for: f(.portProbe, "open.445")).map(\.id) == ["T1021.002"])
+        #expect(AttackMapping.techniques(for: f(.portProbe, "open.23")).map(\.id) == ["T1021", "T1110", "T1040"])
+        #expect(AttackMapping.techniques(for: f(.nvd, "firmware.CVE-2023-1389")).map(\.id) == ["T1190"])
+        #expect(AttackMapping.techniques(for: f(.nuclei, "tomcat-default-login")).map(\.id) == ["T1078.001"])
+        #expect(AttackMapping.techniques(for: f(.nuclei, "CVE-2021-44228", cves: ["CVE-2021-44228"])).map(\.id) == ["T1210"])
+        let pi = AttackMapping.techniques(for: f(.bandalf, "name.prompt-injection"))
+        #expect(pi.map(\.framework) == ["ATLAS"] && pi[0].url.absoluteString == "https://atlas.mitre.org/techniques/AML.T0051.001")
+        #expect(AttackMapping.techniques(for: f(.router, "arp.spoof"))[0].url.absoluteString == "https://attack.mitre.org/techniques/T1557/002/")
+    }
+
+    @Test func noLabelWhenNothingFits() {
+        for rule in ["tls.expired", "pq.ssh", "open.554", "wifi.wpa3", "ipv6.global", "sentinel.protection-off"] {
+            #expect(AttackMapping.techniques(for: f(.router, rule)).isEmpty, "\(rule)")
+        }
+    }
+}

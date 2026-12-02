@@ -6,7 +6,7 @@
 // small fixed vocabulary, so nothing a model writes can do more than these three things, and only once the person
 // approves it.
 //
-//   quiet-hours 23:00-07:00         notifications and pop-outs held during that window (alerts are still listed)
+//   quiet-hours 23:00-07:00         no notifications or pop-outs in that window (alerts are still listed)
 //   mute-spikes                     no usage-spike alerts for the memory's device
 //   spike-threshold 20000000000     usage-spike alerts for the memory's device only above this many bytes an hour
 
@@ -30,7 +30,8 @@ public enum AlertPreference: Hashable, Sendable {
         case "mute-spikes":
             return device.map { .muteSpikes($0) }
         case "spike-threshold":
-            guard let device, parts.count == 2, let bytes = UInt64(parts[1]), bytes >= 100_000_000 else { return nil }
+            // Between 100 MB and 1 TB an hour: above that it's muting in disguise, which `mute-spikes` says openly.
+            guard let device, parts.count == 2, let bytes = UInt64(parts[1]), (100_000_000...1_000_000_000_000).contains(bytes) else { return nil }
             return .spikeThreshold(device, bytes: bytes)
         default:
             return nil

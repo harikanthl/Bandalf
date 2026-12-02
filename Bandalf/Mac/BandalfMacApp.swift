@@ -20,6 +20,7 @@ final class AppState {
     let health: HealthCenter
     let learner: RouterLearnerModel
     let memory: MemoryCenter
+    let dock = DockPresence()
 
     init() {
         let dir = URL.applicationSupportDirectory.appending(path: "Bandalf", directoryHint: .isDirectory)

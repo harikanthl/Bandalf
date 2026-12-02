@@ -24,3 +24,15 @@ key.md
 *.key.md
 # Browser captures (session tokens), never committed
 *.har
+
+# Video production media (recorded clips, voiceover, renders), never committed
+videos/**/captures/
+videos/**/renders/
+videos/**/*.mp3
+videos/**/*.wav
+videos/**/*.mov
+videos/**/*.mp4
+videos/**/.hyperframes/
+videos/**/.thumbnails/
+videos/**/.transcode-cache/
+videos/**/node_modules/

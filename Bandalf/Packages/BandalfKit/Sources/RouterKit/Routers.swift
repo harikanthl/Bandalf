@@ -7,7 +7,7 @@ import Synchronization
 
 /// Every router family Bandalf can talk to.
 public enum RouterKind: String, Codable, CaseIterable, Sendable, Identifiable {
-    case jioAirFiber, openWrt, unifi, mikrotik, fritzbox, asus, upnp
+    case jioAirFiber, openWrt, unifi, mikrotik, fritzbox, asus, netgear, upnp
     /// A router learned by an AI agent: read with a saved recipe.
     case recipe
 
@@ -21,6 +21,7 @@ public enum RouterKind: String, Codable, CaseIterable, Sendable, Identifiable {
         case .mikrotik: "MikroTik (RouterOS 7)"
         case .fritzbox: "AVM FRITZ!Box"
         case .asus: "ASUS (Asuswrt / Merlin)"
+        case .netgear: "NETGEAR (Nighthawk, Orbi)"
         case .upnp: "Any other router (UPnP)"
         case .recipe: "Learned router (recipe)"
         }
@@ -28,7 +29,7 @@ public enum RouterKind: String, Codable, CaseIterable, Sendable, Identifiable {
 
     public var defaultUsername: String {
         switch self {
-        case .openWrt, .jioAirFiber, .asus, .mikrotik: self == .openWrt ? "root" : "admin"
+        case .openWrt, .jioAirFiber, .asus, .mikrotik, .netgear: self == .openWrt ? "root" : "admin"
         case .unifi, .fritzbox, .upnp, .recipe: ""
         }
     }
@@ -49,6 +50,7 @@ public enum RouterKind: String, Codable, CaseIterable, Sendable, Identifiable {
         case .mikrotik: "A RouterOS user with read (and reboot) rights; REST needs www-ssl enabled. Per-device data comes from Kid Control's device list."
         case .fritzbox: "Your FRITZ!Box password, and a user name if you set one (Home Network › Network › allow access for apps)."
         case .asus: "The router's admin login. Shows devices and the household total."
+        case .netgear: "The router's admin login (user \"admin\" and the password you set in the NETGEAR app or at routerlogin.net). Devices, and the household total if the Traffic Meter is on (Advanced › Traffic Meter)."
         case .upnp: "No login: Bandalf reads the household total over UPnP and finds devices on the network itself."
         case .recipe: "A router Bandalf learned with AI. Uses the router's admin login."
         }
@@ -109,6 +111,7 @@ public enum RouterFactory {
         case .mikrotik: MikroTikAdapter(c)
         case .fritzbox: FritzBoxAdapter(c)
         case .asus: AsusAdapter(c)
+        case .netgear: NetgearAdapter(c)
         case .upnp: UPnPRouterAdapter(c)
         case .recipe: c.recipe.map { RecipeAdapter($0, c) } ?? UPnPRouterAdapter(c)
         }

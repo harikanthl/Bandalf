@@ -242,7 +242,7 @@ Done in December 2026: `LICENSE` (GPL-3.0 text from gnu.org), CI in `.github/wor
 
 **D1. iPhone viewer.** A read-only companion that shows what the Mac collected, synced through CloudKit's private database. iOS cannot collect (no ARP, no MAC addresses, no background polling), so the Mac stays the hub. Keep the iOS target free of third-party GPL code so it can ship on the App Store.
 
-**D2. Release.** Developer ID signing, notarization, a DMG and Sparkle updates for the Mac app. The owner holds the certificates. The unsandboxed design is intentional.
+**D2. Release.** Notarization done (2 Dec 2026): `Bandalf/scripts/release.sh <version>` archives, exports with Developer ID (team 2F5YSX6AK6, `scripts/ExportOptions.plist`), checks the hardened runtime and the location entitlement (`Mac/Bandalf.entitlements`: the Wi-Fi name needs Location under the hardened runtime), builds `build/dist/Bandalf-<version>.dmg`, notarizes with the `KekasatoriNotary` profile, staples, and checks Gatekeeper on the DMG and the app. 0.1.0 was accepted. Still to do: Sparkle updates (an EdDSA key like ezRecord's), hosting on `dl.harikanth.site/bandalf/`, and, with a provisioning profile, moving API keys back to the data-protection keychain. The unsandboxed design is intentional.
 
 **D3. DNS filter on the Mac.** A Network Extension DNS proxy, which needs the network-extension entitlement from D2's signing setup.
 

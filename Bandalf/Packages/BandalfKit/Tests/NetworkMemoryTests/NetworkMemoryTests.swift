@@ -166,3 +166,18 @@ private let typed = MemoryProvenance(source: "Entered on the Memory page")
         #expect(AlertPreferences([.muteSpikes(ps5)]).isMuted(.usageSpike(id: ps5, name: "PS5", bytes: 1, window: 3600)))
     }
 }
+
+@Suite struct RuleSafetyTests {
+    @Test func ruleMemoriesCannotBeEditedAsText() throws {
+        let (nb, root) = try notebook()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let quiet = AlertPreference.quietHours(start: 23 * 60, end: 7 * 60)
+        let m = try nb.add(quiet.sentence(deviceName: nil), kind: .preference, scope: .home, author: .person, provenance: typed, rule: quiet.rule)
+        #expect(throws: MemoryError.invalidRule(quiet.rule)) { try nb.edit(m.id, text: "No notifications between 22:00 and 06:00") }
+    }
+
+    @Test func aHugeThresholdIsNotAQuietMute() {
+        #expect(AlertPreference.parse("spike-threshold 18000000000000000000", device: ps5) == nil)
+        #expect(AlertPreference.parse("spike-threshold 1000000000000", device: ps5) != nil)
+    }
+}

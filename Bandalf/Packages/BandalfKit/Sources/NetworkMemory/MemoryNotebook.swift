@@ -124,6 +124,8 @@ public struct MemoryNotebook: Sendable {
     @discardableResult
     public func edit(_ id: UUID, text: String, kind: MemoryKind? = nil, now: Date = .now) throws -> MemoryItem {
         guard var item = find(id) else { throw MemoryError.notFound(id) }
+        // A rule memory's text describes its rule; editing the words alone would leave the old rule in force.
+        if let rule = item.rule { throw MemoryError.invalidRule(rule) }
         let clean = UntrustedText.clean(text)
         guard !clean.isEmpty else { throw MemoryError.emptyText }
         item.text = String(clean.prefix(Self.maxLength))

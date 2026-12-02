@@ -53,9 +53,25 @@ final class AlertCenter {
         }
     }
 
-    /// A one-off alert from a watcher. `security` alerts (a device impersonating the router) come through even in
-    /// quiet hours; others (an outage, the connection back) wait like usage alerts.
+    /// A one-off alert from a watcher. `security` alerts come through even in quiet hours: a device impersonating
+    /// the router, new security findings, and the Sentinel going down (devices that use it can't open websites).
+    /// Others (an internet outage, the connection coming back) are silenced during quiet hours: listed, not notified.
     func raise(title: String, body: String, security: Bool = false) { post((title, body), security: security) }
+
+    /// A device used far more than it usually does at that time of day (UsageBaseline). Follows the person's rules:
+    /// muted devices say nothing, quiet hours silence the notification (the alert is still listed).
+    func unusualUsage(_ u: UsageBaseline.Unusual, device: DeviceID, name: String) {
+        guard !preferences().isMuted(.usageSpike(id: device, name: name, bytes: u.bytes, window: 3600)) else { return }
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("j")
+        let from = f.string(from: u.hourStart), to = f.string(from: u.hourStart.addingTimeInterval(3600))
+        let amount = ByteCountFormatter.string(fromByteCount: Int64(clamping: u.bytes), countStyle: .decimal)
+        let usual = ByteCountFormatter.string(fromByteCount: Int64(clamping: u.usual), countStyle: .decimal)
+        let verb = u.direction == .upload ? "sent" : "downloaded"
+        post(("\(name) is \(u.direction == .upload ? "sending" : "using") far more than usual",
+              "It \(verb) \(amount) between \(from) and \(to); at that time it usually \(verb) about \(usual). Ask Bandalf to investigate it."),
+             device: device)
+    }
 
     /// Security findings that are new since the last scan.
     func newFindings(count: Int, worst: String) {
@@ -64,7 +80,7 @@ final class AlertCenter {
     }
 
     private func post(_ text: (title: String, body: String), device: DeviceID? = nil, security: Bool = false) {
-        // Quiet hours (an approved preference) hold notifications and pop-outs back; the alert is still listed.
+        // Quiet hours (an approved preference) silence notifications and pop-outs; the alert is still listed.
         let quiet = !security && preferences().isQuiet(at: .now)
         let shown = Shown(title: text.title, body: text.body, at: .now, device: device, quiet: quiet ? true : nil)
         recent.insert(shown, at: 0)

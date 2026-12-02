@@ -423,6 +423,11 @@ extension ToolRegistry {
                                   "last_seen": s.lastSeen.ISO8601Format()]
         if let fix = f.fix { out["how_to_fix"] = fix }
         if let p = f.epss, let pct = f.epssPercentile { out["epss"] = ["probability_30_days": p, "percentile": pct, "plain": EPSS.describe(probability: p, percentile: pct)] }
+        let techniques = AttackMapping.techniques(for: f)
+        if !techniques.isEmpty {
+            out["related_techniques"] = techniques.map { ["id": $0.id, "name": $0.name, "framework": $0.framework, "url": $0.url.absoluteString] }
+            out["techniques_note"] = "What this kind of finding relates to in MITRE's catalogues, not an observed attack."
+        }
         return out
     }
 

@@ -1,0 +1,25 @@
+Somebody in your house is eating your data plan. Do you know who?
+
+Twenty devices. One router. Zero answers.
+
+Meet Bandalf. A wizard that watches your home network, right from your Mac.
+
+He lives in your notch. Your speed, your plan, your security… at a glance.
+
+See what every device uses, today and all month, and when you'll run out, before you do.
+
+If the doorbell camera suddenly sends ten times its usual at three a.m.… you'll hear about it.
+
+Real security tools sweep your network for exploited flaws, weak passwords, open doors and fake routers. Then he explains it all in plain words.
+
+And you can just ask. "Is my camera acting strange?" Bandalf answers with evidence, not guesses. Use Claude, ChatGPT, Gemini, a model on your Mac, or Claude Code in your terminal.
+
+Nothing changes without your yes, right there in the notch. And every AI action is written down, sealed.
+
+Tell him the PS5 is your son's… and he remembers.
+
+He speaks Jio, ASUS, NETGEAR, UniFi, OpenWrt, FRITZ!Box and MikroTik. And he can learn new routers on his own.
+
+All of it stays on your Mac. Free, and open source.
+
+Bandalf. Your data cap… shall not pass.

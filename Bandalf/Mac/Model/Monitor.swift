@@ -181,6 +181,13 @@ final class Monitor {
                 let secs = max(1, snap.takenAt.timeIntervalSince(last))
                 liveRates = deltas.mapValues { (Double($0.download) / secs, Double($0.upload) / secs) }
             }
+            // For the baseline check: when polling began, and every gap of over ten minutes since (a verdict on an
+            // hour needs the whole hour measured).
+            if pollingSince == nil { pollingSince = snap.takenAt }
+            if let last = lastPollAt, snap.takenAt.timeIntervalSince(last) > 600 {
+                pollGaps.append(DateInterval(start: last, end: snap.takenAt))
+                pollGaps.removeAll { $0.end < snap.takenAt.addingTimeInterval(-2 * 86_400) }
+            }
             lastPollAt = snap.takenAt
             onlineIDs = Set(snap.clients.map(\.id))
             // One device can appear twice (several IPs behind one MAC: extenders, multi-homed hosts, ARP tricks).
@@ -213,6 +220,7 @@ final class Monitor {
             }
             alerts.evaluate(newDevices: newDevices, deltas: longGap ? [:] : deltas, names: names,
                             cycleStart: cyclePeriod.start, cycleUsed: cycleTotal.total, cap: config.cycle.capBytes)
+            checkBaselines(names: names)
         } catch is CancellationError {
             await adapter.logout()   // reconfigured mid-poll: not a failure
         } catch {
@@ -236,6 +244,53 @@ final class Monitor {
             "The router's certificate changed. Check it in settings before trusting it."
         default:
             String(describing: error)
+        }
+    }
+
+    // MARK: Usage baselines
+
+    private static let baselineKey = "baseline.lastHour"
+    @ObservationIgnored private var pollingSince: Date?
+    @ObservationIgnored private var pollGaps: [DateInterval] = []
+
+    /// Once an hour has ended, compare each device's use in it with its own usual for that time of day. Runs at
+    /// most once per hour (remembered across launches), the queries off the main actor.
+    private func checkBaselines(names: [DeviceID: String]) {
+        let cal = Calendar.current
+        guard let hourStart = cal.dateInterval(of: .hour, for: .now.addingTimeInterval(-3600))?.start else { return }
+        let last = UserDefaults.standard.object(forKey: Self.baselineKey) as? Date
+        guard last.map({ hourStart > $0 }) ?? true else { return }
+        UserDefaults.standard.set(hourStart, forKey: Self.baselineKey)
+        // An hour Bandalf didn't watch all of (it started later, or the Mac slept for part of it) is partly
+        // spread-out guesswork: no verdict on it.
+        let hour = DateInterval(start: hourStart, duration: 3600)
+        guard let since = pollingSince, since <= hourStart, !pollGaps.contains(where: { $0.intersects(hour) }) else { return }
+        let store = store
+        let prefs = alerts.preferences()
+        Task {
+            let found = await Task.detached(priority: .utility) { () -> [(DeviceID, UsageBaseline.Unusual)] in
+                guard let devices = try? store.devices() else { return [] }
+                let interval = DateInterval(start: hourStart.addingTimeInterval(-15 * 86_400), end: hourStart.addingTimeInterval(3600))
+                var out: [(DeviceID, UsageBaseline.Unusual)] = []
+                for d in devices where d.isMeasured {
+                    guard let series = try? store.series(in: interval, step: 3600, device: d.id) else { continue }
+                    let hours = series.map { HourUsage(start: $0.start, bytes: $0.bytes) }
+                    guard let current = hours.first(where: { $0.start == hourStart }) else { continue }
+                    let floor = prefs.spikeThresholds[d.id]
+                    for u in UsageBaseline.check(current, history: hours, knownSince: d.firstSeen, floorOverride: floor) {
+                        out.append((d.id, u))
+                    }
+                }
+                return out
+            }.value
+            for (id, u) in found {
+                let name = names[id] ?? rows.first { $0.id == id }?.name ?? id.mac
+                alerts.unusualUsage(u, device: id, name: name)
+                try? store.recordObservations([LedgerObservation(
+                    subject: LedgerObservation.device(id), kind: "unusual-usage",
+                    value: "\(u.direction.rawValue) \(ByteCountFormatter.string(fromByteCount: Int64(clamping: u.bytes), countStyle: .decimal)) in the hour from \(u.hourStart.ISO8601Format()), usually \(ByteCountFormatter.string(fromByteCount: Int64(clamping: u.usual), countStyle: .decimal))",
+                    source: "usage baseline")])
+            }
         }
     }
 

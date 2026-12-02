@@ -294,6 +294,8 @@ final class SecurityCenter {
             sentinelConfig = config
             sentinel = report
             sentinelError = nil
+            sentinelFailingSince = nil
+            sentinelDownAnnounced = false
             startSentinelPolling()
             return nil
         } catch {
@@ -308,15 +310,44 @@ final class SecurityCenter {
         sentinelConfig = nil
         sentinel = nil
         sentinelError = nil
+        sentinelFailingSince = nil
+        sentinelDownAnnounced = false
     }
+
+    /// When the Sentinel first failed to answer in the current run of failures, and whether that was announced.
+    @ObservationIgnored private var sentinelFailingSince: Date?
+    @ObservationIgnored private var sentinelDownAnnounced = false
+    /// Devices pointed at the Sentinel can't look names up while it's down, so a stretch longer than this is worth a
+    /// notification; a blip (a restart, an update) isn't.
+    static let sentinelDownAfter: TimeInterval = 600
 
     func refreshSentinel() async {
         guard let client = sentinelClient else { return }
         do {
             sentinel = try await client.report()
             sentinelError = nil
+            if sentinelDownAnnounced {
+                let mins = Int(Date.now.timeIntervalSince(sentinelFailingSince ?? .now) / 60)
+                alerts.raise(title: "Your Sentinel is back", body: "It's answering again after about \(mins) minutes.")
+            }
+            sentinelFailingSince = nil
+            sentinelDownAnnounced = false
         } catch {
             sentinelError = "\(error)"
+            // A wrong password isn't an outage: it's said on the Settings card, and polling stays at its normal pace
+            // (faster retries would only risk a lockout).
+            if (error as? SentinelClient.Failure) == .badLogin {
+                sentinelFailingSince = nil
+                return
+            }
+            let since = sentinelFailingSince ?? .now
+            sentinelFailingSince = since
+            if !sentinelDownAnnounced, Date.now.timeIntervalSince(since) >= Self.sentinelDownAfter {
+                sentinelDownAnnounced = true
+                alerts.raise(title: "Your Sentinel stopped answering",
+                             body: "For \(Int(Date.now.timeIntervalSince(since) / 60)) minutes. Devices that use it for DNS can't open websites until it's back. Check the box it runs on (power, network), or set your router's DNS back for now.",
+                             security: true)
+            }
         }
     }
 
@@ -326,8 +357,11 @@ final class SecurityCenter {
         guard sentinelConfig != nil else { return }
         sentinelTask = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.refreshSentinel()
-                try? await Task.sleep(for: .seconds(300))
+                guard let self else { return }
+                await self.refreshSentinel()
+                // Every five minutes; every minute while it's failing, so an outage is noticed in ten.
+                let failing = self.sentinelFailingSince != nil
+                try? await Task.sleep(for: .seconds(failing ? 60 : 300))
             }
         }
     }

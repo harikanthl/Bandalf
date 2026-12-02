@@ -54,6 +54,9 @@ public enum RouterDetect {
         if any(["routeros", "mikrotik"], in: t + " " + b + " " + r) || m.contains("mikrotik") { return .builtIn(.mikrotik) }
         if f.paths.contains("/ubus") || any(["/luci-static/", "cgi-bin/luci", "openwrt", "gl.inet", "turris"], in: b) || t.contains("luci") || t.contains("openwrt") { return .builtIn(.openWrt) }
         if any(["asus"], in: t + " " + m + " " + r) || any(["asuswrt", "main_login.asp"], in: b) { return .builtIn(.asus) }
+        if any(["netgear", "orbi", "nighthawk"], in: t + " " + m + " " + r) || any(["routerlogin.net", "routerlogin.com", "orbilogin"], in: b) {
+            return .builtIn(.netgear)
+        }
 
         if let name = matchRecipe(f, candidates: recipes.compactMap { r in r.match.map { (r.name, $0) } }) { return .recipe(name) }
         return f.upnpModel != nil || f.upnpManufacturer != nil ? .upnpOnly : .unknown

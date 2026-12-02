@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		BB616F10C7AA802930086174 /* DockPresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = D74930F6B12F672395FB1BFB /* DockPresence.swift */; };
 		9A73CF05FE328F4E33589813 /* MemoryPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6D636A75BB0CB00D5B1E817 /* MemoryPage.swift */; };
 		752B8ED009F7DCB7C4147875 /* MemoryTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC6EDA73FD79552D148FDD7F /* MemoryTools.swift */; };
 		6774B1B2864FB2B6957DCEEF /* MemoryCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3CA13BC18C32EC27C0372C /* MemoryCenter.swift */; };
@@ -62,6 +63,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		D74930F6B12F672395FB1BFB /* DockPresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockPresence.swift; sourceTree = "<group>"; };
 		D6D636A75BB0CB00D5B1E817 /* MemoryPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryPage.swift; sourceTree = "<group>"; };
 		CC6EDA73FD79552D148FDD7F /* MemoryTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryTools.swift; sourceTree = "<group>"; };
 		FC3CA13BC18C32EC27C0372C /* MemoryCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryCenter.swift; sourceTree = "<group>"; };
@@ -211,6 +213,7 @@
 			children = (
 				1C776370BE53D32CEA4C4175 /* Assets.xcassets */,
 				915DB65264C106F44CDE6E52 /* BandalfMacApp.swift */,
+				D74930F6B12F672395FB1BFB /* DockPresence.swift */,
 				A1D45A9380919014E3202C17 /* Agents */,
 				33114911B148ED3C464AA66A /* Design */,
 				4A1F9C6FD65053BC0A0138FB /* Model */,
@@ -399,6 +402,7 @@
 				ADBFDF0A20BB73BF0909A94B /* IslandView.swift in Sources */,
 				504506750166BC9FCEFB3649 /* IslandController.swift in Sources */,
 				38FB4CE4FADAB9F63D5BBF52 /* BandalfMacApp.swift in Sources */,
+				BB616F10C7AA802930086174 /* DockPresence.swift in Sources */,
 				2DBC18050E369A2310BB3AE3 /* BandalfTools.swift in Sources */,
 				F20BCB3C0D2F204EBE7E9E4C /* Fluent.swift in Sources */,
 				B47233C338BBE20B62641449 /* MainWindow.swift in Sources */,
@@ -623,6 +627,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				COMBINE_HIDPI_IMAGES = YES;
+				CODE_SIGN_ENTITLEMENTS = Mac/Bandalf.entitlements;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
@@ -645,6 +650,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				COMBINE_HIDPI_IMAGES = YES;
+				CODE_SIGN_ENTITLEMENTS = Mac/Bandalf.entitlements;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";

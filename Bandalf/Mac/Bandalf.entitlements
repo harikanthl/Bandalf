@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Hardened runtime: macOS only tells an app the Wi-Fi network's name (the evil-twin check) with Location
+	     access, and a hardened app must declare that it asks for it. Bandalf isn't sandboxed (it reads the ARP
+	     table, sends DHCP probes and runs security tools), so nothing else is needed. -->
+	<key>com.apple.security.personal-information.location</key>
+	<true/>
+</dict>
+</plist>

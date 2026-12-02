@@ -18,6 +18,7 @@ struct MemoryPage: View {
     @State private var quietEnd = 7 * 60
     @State private var ruleDevice = ""
     @State private var thresholdGB = 20
+    @AppStorage(ChatModel.suggestKey) private var suggestFromChat = true
 
     var body: some View {
         ScrollView {
@@ -32,6 +33,14 @@ struct MemoryPage: View {
                 Text("What Bandalf and the assistants you connect know beyond what they measure: facts about your devices, how you want things, and what fixed what. Assistants can only suggest memories; nothing is used until you approve it.")
                     .font(.callout).foregroundStyle(Palette.inkMuted).fixedSize(horizontal: false, vertical: true)
                 if let e = memory.lastError { Text(e).font(.caption).foregroundStyle(Palette.ember) }
+                Toggle(isOn: $suggestFromChat) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Suggest memories from Ask Bandalf").foregroundStyle(Palette.ink)
+                        Text("After each answer, the chat's model looks at what you wrote (only your words) and suggests facts to keep. They wait here until you keep them. Uses a little extra of your AI provider's quota.")
+                            .font(.caption).foregroundStyle(Palette.inkMuted).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.switch)
 
                 if !memory.pending.isEmpty {
                     Card(title: "Suggestions waiting for you (\(memory.pending.count))") {
@@ -119,8 +128,12 @@ struct MemoryPage: View {
                             }
                         } else {
                             row(m) {
-                                Button("Edit") { editing = m.id; editText = m.text }.buttonStyle(ChipButtonStyle())
-                                Button("No longer true") { memory.retire(m.id) }.buttonStyle(ChipButtonStyle())
+                                // A rule's words and its effect must not drift apart: rules are retired and added
+                                // again, not edited as text.
+                                if m.rule == nil {
+                                    Button("Edit") { editing = m.id; editText = m.text }.buttonStyle(ChipButtonStyle())
+                                }
+                                Button(m.rule == nil ? "No longer true" : "Remove rule") { memory.retire(m.id) }.buttonStyle(ChipButtonStyle())
                             }
                         }
                     }
@@ -161,6 +174,16 @@ struct MemoryPage: View {
     private func row(_ m: MemoryItem, @ViewBuilder actions: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(m.text).font(.callout).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            // What a rule actually does, in Bandalf's own words: the memory's text is someone's description of it,
+            // and for a suggestion that someone may be an assistant.
+            if let rule = m.rule {
+                let effect = AlertPreference.parse(rule, device: m.scope.deviceID)?.sentence(deviceName: m.scope.deviceID == nil ? nil : about(m))
+                Label(effect.map { "Changes alerts: \($0)" } ?? "Unrecognised rule “\(rule)”: it won't be applied.",
+                      systemImage: "bell.badge")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(effect == nil ? Palette.ember : Palette.aether)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 6) {
                 Text("\(m.rule != nil ? "Rule" : kindLabel(m.kind)) · \(about(m)) · \(m.createdAt.formatted(date: .abbreviated, time: .omitted))")
                 Text("·")

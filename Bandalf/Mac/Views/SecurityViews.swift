@@ -211,6 +211,15 @@ struct SecurityWindow: View {
                     if !f.cves.isEmpty {
                         Text(f.cves.joined(separator: ", ")).font(.caption.monospaced()).foregroundStyle(Palette.inkMuted)
                     }
+                    if expert, !AttackMapping.techniques(for: f).isEmpty {
+                        HStack(spacing: 6) {
+                            ForEach(AttackMapping.techniques(for: f), id: \.id) { t in
+                                Link("\(t.framework) \(t.id)", destination: t.url)
+                                    .font(.caption.monospaced())
+                                    .help(t.name)
+                            }
+                        }
+                    }
                     if expert, let p = f.epss, let pct = f.epssPercentile {
                         Text("EPSS: " + EPSS.describe(probability: p, percentile: pct))
                             .font(.caption).foregroundStyle(Palette.inkMuted).fixedSize(horizontal: false, vertical: true)

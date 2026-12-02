@@ -596,3 +596,112 @@ public final class FakeAdGuardHome: Sendable {
         }
     }
 }
+
+// MARK: - NETGEAR (SOAP API on /soap/server_sa/)
+
+public final class FakeNetgear: Sendable {
+    public struct State: Sendable {
+        /// Older firmware: no SOAPLogin (501) and no GetAttachDevice2; Authenticate, and the "@"-separated list.
+        public var legacy = false
+        public var trafficMeterOn = true
+        public var accessControlOn = true
+        public var sessions: Set<String> = []
+        public var legacySignedIn = false
+        public var logins = 0
+        public var configOpen = false
+        public var blocked: [String] = []
+        public var calls: [String] = []
+        public var rebooted = 0
+    }
+    public let state = FakeState(State())
+    public init() {}
+
+    public static func ok(_ method: String, _ inner: String = "", code: String = "000") -> FakeResponse {
+        .text("""
+        <?xml version="1.0" encoding="UTF-8" standalone="no"?>
+        <soap-env:Envelope xmlns:soap-env="http://schemas.xmlsoap.org/soap/envelope/" soap-env:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+        <soap-env:Body>
+        <m:\(method)Response xmlns:m="urn:NETGEAR-ROUTER:service:x:1">
+        \(inner)
+        </m:\(method)Response>
+        <ResponseCode>\(code)</ResponseCode>
+        </soap-env:Body>
+        </soap-env:Envelope>
+        """, type: "text/xml")
+    }
+
+    static func field(_ name: String, in body: String) -> String? {
+        guard let a = body.range(of: "<\(name)>"), let b = body.range(of: "</\(name)>", range: a.upperBound..<body.endIndex) else { return nil }
+        return String(body[a.upperBound..<b.lowerBound])
+            .replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">").replacingOccurrences(of: "&amp;", with: "&")
+    }
+
+    public func handle(_ r: FakeRequest) -> FakeResponse {
+        guard r.method == "POST", r.path == "/soap/server_sa/", let action = r.header("soapaction"),
+              let method = action.split(separator: "#").last.map(String.init) else { return .notFound }
+        let body = r.bodyText
+        guard body.contains("<SessionID>A7D88AE69687E58D9A00</SessionID>") else { return Self.ok(method, code: "401") }
+        state.with { $0.calls.append(method) }
+        let s = state.value
+
+        switch method {
+        case "SOAPLogin":
+            guard !s.legacy else { return Self.ok(method, code: "501") }
+            state.with { $0.logins += 1 }
+            guard Self.field("Username", in: body) == Fake.user, Self.field("Password", in: body) == Fake.password else { return Self.ok(method, code: "401") }
+            let t = Fake.token()
+            state.with { _ = $0.sessions.insert(t) }
+            return .text(Self.text(Self.ok(method)), type: "text/xml", headers: ["Set-Cookie": "sess_id=\(t); path=/; HttpOnly"])
+        case "Authenticate":
+            state.with { $0.logins += 1 }
+            guard Self.field("NewUsername", in: body) == Fake.user, Self.field("NewPassword", in: body) == Fake.password else { return Self.ok(method, code: "401") }
+            state.with { $0.legacySignedIn = true }
+            return Self.ok(method)
+        default:
+            break
+        }
+        let authed = s.legacy ? s.legacySignedIn : (r.cookie("sess_id").map { s.sessions.contains($0) } ?? false)
+        guard authed else { return Self.ok(method, code: "401") }
+
+        switch method {
+        case "GetAttachDevice2":
+            guard !s.legacy else { return Self.ok(method, code: "501") }
+            return Self.ok(method, """
+            <NewAttachDevice>
+            <Device><IP>192.0.2.70</IP><Name>Living-Room-TV</Name><MAC>00:00:5E:00:53:01</MAC><ConnectionType>5GHz</ConnectionType><Linkspeed>866</Linkspeed><AllowOrBlock>Allow</AllowOrBlock></Device>
+            <Device><IP>192.0.2.71</IP><Name>&lt;unknown&gt;</Name><MAC>00:00:5E:00:53:02</MAC><ConnectionType>wired</ConnectionType><AllowOrBlock>Allow</AllowOrBlock></Device>
+            </NewAttachDevice>
+            """)
+        case "GetAttachDevice":
+            return Self.ok(method, "<NewAttachDevice>2@1;192.0.2.70;Living-Room-TV;00:00:5E:00:53:01;wireless;144;80;Allow@2;192.0.2.71;&lt;unknown&gt;;00:00:5E:00:53:02;wired;1000;100;Allow</NewAttachDevice>")
+        case "GetTrafficMeterStatistics":
+            let today = s.trafficMeterOn ? "1,024.50" : "--", month = s.trafficMeterOn ? "25,350.10" : "--"
+            return Self.ok(method, "<NewTodayDownload>\(today)</NewTodayDownload><NewTodayUpload>\(today)</NewTodayUpload><NewMonthDownload>\(month)/817.74</NewMonthDownload><NewMonthUpload>1,200.00/38.71</NewMonthUpload>")
+        case "GetInfo":
+            return Self.ok(method, "<ModelName>RAX50</ModelName><DeviceName>Nighthawk</DeviceName><Firmwareversion>V1.0.13.120</Firmwareversion>")
+        case "ConfigurationStarted":
+            guard Self.field("NewSessionID", in: body) == "A7D88AE69687E58D9A00" else { return Self.ok(method, code: "402") }
+            state.with { $0.configOpen = true }
+            return Self.ok(method)
+        case "ConfigurationFinished":
+            state.with { $0.configOpen = false }
+            return Self.ok(method)
+        case "SetBlockDeviceByMAC":
+            guard s.configOpen else { return Self.ok(method, code: "402") }
+            guard s.accessControlOn else { return Self.ok(method, code: "501") }
+            let mac = Self.field("NewMACAddress", in: body) ?? "?", what = Self.field("NewAllowOrBlock", in: body) ?? "?"
+            state.with { $0.blocked.append("\(what) \(mac)") }
+            return Self.ok(method)
+        case "Reboot":
+            guard s.configOpen else { return Self.ok(method, code: "402") }
+            state.with { $0.rebooted += 1 }
+            return Self.ok(method)
+        default:
+            return Self.ok(method, code: "501")
+        }
+    }
+
+    public func expireSessions() { state.with { $0.sessions.removeAll(); $0.legacySignedIn = false } }
+
+    private static func text(_ r: FakeResponse) -> String { String(decoding: r.body, as: UTF8.self) }
+}

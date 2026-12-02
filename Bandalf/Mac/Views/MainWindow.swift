@@ -450,7 +450,7 @@ struct SettingsPage: View {
                     Toggle(isOn: $islandExpert) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Expert details").foregroundStyle(Palette.ink)
-                            Text("Show CVE and rule IDs and targets in the notch's security card, and each CVE's exploit likelihood (EPSS, by FIRST.org) in the security window.").font(.caption).foregroundStyle(Palette.inkMuted)
+                            Text("Show CVE and rule IDs and targets in the notch's security card, and each CVE's exploit likelihood (EPSS, by FIRST.org) and related MITRE ATT&CK techniques in the security window.").font(.caption).foregroundStyle(Palette.inkMuted)
                         }
                     }
                     .toggleStyle(.switch)
