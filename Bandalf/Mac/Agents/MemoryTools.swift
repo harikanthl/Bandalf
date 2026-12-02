@@ -31,7 +31,8 @@ extension ToolRegistry {
                       properties: ["text": Schema.string("One short, standalone statement, in the third person or plain fact (\"The PS5 is used for game downloads at night\")."),
                                    "kind": Schema.string("fact, preference or lesson.", enum: MemoryKind.allCases.map(\.rawValue)),
                                    "device": Schema.string("The device it's about (id or name from list_devices); omit for the whole home."),
-                                   "because": Schema.string("Where it came from: what the person said, or which finding or check showed it.")],
+                                   "because": Schema.string("Where it came from: what the person said, or which finding or check showed it."),
+                                   "rule": Schema.string("Only for a preference that should change alerts, exactly one of: \"quiet-hours HH:MM-HH:MM\" (no notifications in that window; security alerts still come through), \"mute-spikes\" (no heavy-use alerts for the device), \"spike-threshold <bytes>\" (heavy-use alerts for the device only above that many bytes an hour). Device rules need `device`.")],
                       required: ["text", "kind", "because"]) { [unowned self] args in
                           guard memory.pending.count < 25 else { throw ToolError("25 suggestions are already waiting for the person. Ask them to review the Memory page first.") }
                           let scope: MemoryScope = try JSON.string(args, "device").map { .device(try row(for: $0).id) } ?? .home
@@ -41,7 +42,8 @@ extension ToolRegistry {
                               let item = try memory.add(JSON.string(args, "text") ?? "", kind: MemoryKind(rawValue: JSON.string(args, "kind") ?? "") ?? .fact,
                                                         scope: scope, author: .assistant,
                                                         provenance: MemoryProvenance(source: "Suggested by “\(UntrustedText.screen(client).text)”: \(UntrustedText.screen(because, maxLength: 200, maxWords: nil).text)",
-                                                                                     reference: "agent:\(Date.now.ISO8601Format())"))
+                                                                                     reference: "agent:\(Date.now.ISO8601Format())"),
+                                                        rule: JSON.string(args, "rule"))
                               return item.isActive ? "The person already has this as a memory." : "Suggested. It's used once the person approves it on the Memory page."
                           } catch {
                               throw ToolError(MemoryCenter.explain(error))
@@ -71,9 +73,11 @@ extension ToolRegistry {
         if let id = m.scope.deviceID {
             scope = monitor.rows.first { $0.id == id }.map { "device \(Self.publicID($0.id)) (\(Self.screened($0.name)))" } ?? "a device no longer on the network"
         }
-        return ["text": Self.screenedText(m.text), "kind": m.kind.rawValue, "about": scope,
+        var out: [String: Any] = ["text": Self.screenedText(m.text), "kind": m.kind.rawValue, "about": scope,
                 "source": Self.screenedText(m.provenance.source), "remembered": m.createdAt.ISO8601Format(),
                 "written_by": m.author.rawValue]
+        if let rule = m.rule { out["applies_rule"] = rule }
+        return out
     }
 
     private func subjects(_ r: Monitor.Row) -> [String] {

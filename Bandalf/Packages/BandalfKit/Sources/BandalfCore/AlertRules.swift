@@ -41,7 +41,8 @@ public struct AlertRules: Codable, Sendable, Hashable {
         cycleStart: Date,
         cycleUsed: UInt64,
         cap: UInt64?,
-        now: Date
+        now: Date,
+        spikeThresholds: [DeviceID: UInt64] = [:]
     ) -> [NetworkAlert] {
         var alerts: [NetworkAlert] = newDevices.map { .newDevice(id: $0, name: names[$0] ?? $0.mac) }
 
@@ -51,7 +52,8 @@ public struct AlertRules: Codable, Sendable, Hashable {
             recent[id.mac] = samples
             let inWindow = samples.reduce(UInt64(0)) { $0 &+ $1.bytes }
             let cooledDown = lastSpike[id.mac].map { now.timeIntervalSince($0) > spikeCooldown } ?? true
-            if inWindow >= spikeBytes, cooledDown {
+            // A preference can raise one device's bar ("the PS5 downloads big game updates").
+            if inWindow >= (spikeThresholds[id] ?? spikeBytes), cooledDown {
                 lastSpike[id.mac] = now
                 alerts.append(.usageSpike(id: id, name: names[id] ?? id.mac, bytes: inWindow, window: spikeWindow))
             }

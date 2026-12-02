@@ -117,3 +117,52 @@ private let typed = MemoryProvenance(source: "Entered on the Memory page")
         #expect(nb.find(keep.id)?.corroboration.map(\.source) == ["Ask Bandalf"])
     }
 }
+
+@Suite struct PreferenceRulesTests {
+    @Test func onlyApprovedRulesApply() throws {
+        let (nb, root) = try notebook()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let quiet = AlertPreference.quietHours(start: 23 * 60, end: 7 * 60)
+        try nb.add(quiet.sentence(deviceName: nil), kind: .preference, scope: .home, author: .person, provenance: typed, rule: quiet.rule)
+        let proposed = try nb.add("Only alert about the PS5 above 20 GB an hour", kind: .preference, scope: .device(ps5), author: .assistant,
+                                  provenance: MemoryProvenance(source: "Ask Bandalf"), rule: "spike-threshold 20000000000")
+        #expect(nb.preferences().items == [quiet], "the assistant's rule waits for approval")
+        try nb.approve(proposed.id)
+        #expect(nb.preferences().spikeThresholds == [ps5: 20_000_000_000])
+        try nb.retire(proposed.id)
+        #expect(nb.preferences().spikeThresholds.isEmpty)
+    }
+
+    @Test func unknownOrMisplacedRulesAreRefused() throws {
+        let (nb, root) = try notebook()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for (rule, scope) in [("reboot-router", MemoryScope.home), ("mute-spikes", .home), ("quiet-hours 25:00-07:00", .home),
+                              ("spike-threshold 5", .device(ps5))] {
+            #expect(throws: MemoryError.invalidRule(rule)) {
+                try nb.add("x", kind: .preference, scope: scope, author: .person, provenance: typed, rule: rule)
+            }
+        }
+    }
+
+    @Test func quietHoursAcrossMidnight() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let p = AlertPreferences([.quietHours(start: 23 * 60, end: 7 * 60)])
+        func at(_ h: Int, _ m: Int) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: h, minute: m))! }
+        #expect(p.isQuiet(at: at(23, 30), calendar: cal) && p.isQuiet(at: at(3, 0), calendar: cal))
+        #expect(!p.isQuiet(at: at(7, 0), calendar: cal) && !p.isQuiet(at: at(12, 0), calendar: cal))
+        #expect(AlertPreference.parse("quiet-hours 23:00-07:00", device: nil) == .quietHours(start: 1380, end: 420))
+    }
+
+    @Test func aHigherThresholdHoldsBackASpike() {
+        var rules = AlertRules()
+        let now = Date(timeIntervalSince1970: 1_796_000_000)
+        let big: [DeviceID: ByteCounters] = [ps5: ByteCounters(download: 5_000_000_000, upload: 0)]
+        let held = rules.evaluate(newDevices: [], deltas: big, names: [:], cycleStart: now, cycleUsed: 0, cap: nil, now: now,
+                                  spikeThresholds: [ps5: 20_000_000_000])
+        #expect(held.isEmpty)
+        var plain = AlertRules()
+        #expect(plain.evaluate(newDevices: [], deltas: big, names: [:], cycleStart: now, cycleUsed: 0, cap: nil, now: now).count == 1)
+        #expect(AlertPreferences([.muteSpikes(ps5)]).isMuted(.usageSpike(id: ps5, name: "PS5", bytes: 1, window: 3600)))
+    }
+}

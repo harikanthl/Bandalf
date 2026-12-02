@@ -67,6 +67,8 @@ final class AppState {
         // What Bandalf remembers (OKF pages, reviewed by the person), and the tools that read it.
         memory = MemoryCenter()
         tools.memory = memory
+        let memory = memory
+        alerts.preferences = { memory.preferences }
         tools.add(tools.memoryTools(memory))
         // The notch island (or a top-centre pill on Macs without a notch).
         island = IslandController(monitor: monitor, security: security, alerts: alerts, approvals: tools.approvals)

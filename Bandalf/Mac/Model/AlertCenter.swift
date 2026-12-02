@@ -14,12 +14,16 @@ final class AlertCenter {
         let at: Date
         /// The device it's about, for a new-device alert (the notch offers Trust / Not mine).
         var device: DeviceID? = nil
+        /// Raised during quiet hours: listed, but no notification or pop-out.
+        var quiet: Bool? = nil
     }
 
     /// Most recent first; the panel and the notch read this.
     private(set) var recent: [Shown] = []
     /// Called for each alert as it's raised (the notch island pops out).
     @ObservationIgnored var onPost: ((Shown) -> Void)?
+    /// The person's approved preferences (quiet hours, muted or raised spike alerts), from memory.
+    @ObservationIgnored var preferences: () -> AlertPreferences = { AlertPreferences() }
 
     private var rules: AlertRules
     private static let rulesKey = "alertRules.v1"
@@ -40,28 +44,33 @@ final class AlertCenter {
 
     func evaluate(newDevices: [DeviceID], deltas: [DeviceID: ByteCounters], names: [DeviceID: String],
                   cycleStart: Date, cycleUsed: UInt64, cap: UInt64?) {
+        let prefs = preferences()
         let raised = rules.evaluate(newDevices: newDevices, deltas: deltas, names: names, cycleStart: cycleStart,
-                                    cycleUsed: cycleUsed, cap: cap, now: .now)
+                                    cycleUsed: cycleUsed, cap: cap, now: .now, spikeThresholds: prefs.spikeThresholds)
         if let data = try? JSONEncoder().encode(rules) { UserDefaults.standard.set(data, forKey: Self.rulesKey) }
-        for alert in raised {
+        for alert in raised where !prefs.isMuted(alert) {
             if case .newDevice(let id, _) = alert { post(Self.text(for: alert), device: id) } else { post(Self.text(for: alert)) }
         }
     }
 
-    /// A one-off alert from a watcher (ARP spoofing and the like).
-    func raise(title: String, body: String) { post((title, body)) }
+    /// A one-off alert from a watcher. `security` alerts (a device impersonating the router) come through even in
+    /// quiet hours; others (an outage, the connection back) wait like usage alerts.
+    func raise(title: String, body: String, security: Bool = false) { post((title, body), security: security) }
 
     /// Security findings that are new since the last scan.
     func newFindings(count: Int, worst: String) {
         guard count > 0 else { return }
-        post(("New security issue\(count == 1 ? "" : "s") found", count == 1 ? worst : "\(worst), and \(count - 1) more."))
+        post(("New security issue\(count == 1 ? "" : "s") found", count == 1 ? worst : "\(worst), and \(count - 1) more."), security: true)
     }
 
-    private func post(_ text: (title: String, body: String), device: DeviceID? = nil) {
-        let shown = Shown(title: text.title, body: text.body, at: .now, device: device)
+    private func post(_ text: (title: String, body: String), device: DeviceID? = nil, security: Bool = false) {
+        // Quiet hours (an approved preference) hold notifications and pop-outs back; the alert is still listed.
+        let quiet = !security && preferences().isQuiet(at: .now)
+        let shown = Shown(title: text.title, body: text.body, at: .now, device: device, quiet: quiet ? true : nil)
         recent.insert(shown, at: 0)
         recent = Array(recent.prefix(200))
         if let data = try? JSONEncoder().encode(recent) { try? data.write(to: Self.recentFile, options: .atomic) }
+        if quiet { return }
         onPost?(shown)
         Task {
             let center = UNUserNotificationCenter.current()

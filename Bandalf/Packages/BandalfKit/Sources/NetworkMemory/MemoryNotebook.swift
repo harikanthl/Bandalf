@@ -52,7 +52,9 @@ public struct MemoryNotebook: Sendable {
     /// normalised text and kind already exists in `scope`, the new source is folded into it instead.
     @discardableResult
     public func add(_ text: String, kind: MemoryKind, scope: MemoryScope, author: MemoryAuthor,
-                    provenance: MemoryProvenance, supersedes: UUID? = nil, now: Date = .now) throws -> MemoryItem {
+                    provenance: MemoryProvenance, supersedes: UUID? = nil, rule: String? = nil, now: Date = .now) throws -> MemoryItem {
+        // A rule must be one the app understands, for this scope; anything else is refused rather than stored.
+        if let rule, AlertPreference.parse(rule, device: scope.deviceID) == nil { throw MemoryError.invalidRule(rule) }
         var clean = UntrustedText.clean(text)
         guard !clean.isEmpty, !MemoryText.normalize(clean).isEmpty else { throw MemoryError.emptyText }
         guard provenance.isValid else { throw MemoryError.missingProvenance }
@@ -63,8 +65,8 @@ public struct MemoryNotebook: Sendable {
         clean = String(clean.prefix(Self.maxLength))
 
         let key = MemoryText.normalize(clean)
-        if supersedes == nil,
-           var existing = items(in: scope).first(where: { $0.isLive && $0.kind == kind && MemoryText.normalize($0.text) == key }) {
+        if supersedes == nil, rule == nil,
+           var existing = items(in: scope).first(where: { $0.isLive && $0.kind == kind && $0.rule == nil && MemoryText.normalize($0.text) == key }) {
             if existing.provenance != provenance, !existing.corroboration.contains(provenance) {
                 existing.corroboration.append(provenance)
                 // The person saying it is the review: an assistant's pending guess they repeat becomes theirs.
@@ -79,7 +81,7 @@ public struct MemoryNotebook: Sendable {
         let byPerson = author == .person
         let item = MemoryItem(scope: scope, kind: kind, text: clean, author: author, provenance: provenance,
                               createdAt: Self.wholeSecond(now), review: byPerson ? .approved : .pending,
-                              reviewedAt: byPerson ? Self.wholeSecond(now) : nil, supersedes: supersedes)
+                              reviewedAt: byPerson ? Self.wholeSecond(now) : nil, supersedes: supersedes, rule: rule)
         try save(item)
         if byPerson { try retireSuperseded(by: item) }
         return item
@@ -174,6 +176,11 @@ public struct MemoryNotebook: Sendable {
 
     public func allItems() -> [MemoryItem] { store.scopes().flatMap { items(in: $0) } }
 
+    /// The rules of every active memory: what currently changes Bandalf's behaviour.
+    public func preferences() -> AlertPreferences {
+        AlertPreferences(allItems().filter(\.isActive).compactMap { m in m.rule.flatMap { AlertPreference.parse($0, device: m.scope.deviceID) } })
+    }
+
     /// Approved, unretired memories, newest first: those in `scopes` (nil = all) whose text has every term of
     /// `query` (an empty query returns all of them).
     public func recall(_ query: String = "", scopes: [MemoryScope]? = nil, limit: Int = 30) -> [MemoryItem] {
@@ -197,6 +204,7 @@ public struct MemoryNotebook: Sendable {
         static let supersedes = "memory-supersedes"
         static let supersededBy = "memory-superseded-by"
         static let retiredAt = "memory-retired-at"
+        static let rule = "memory-rule"
     }
 
     static func page(for item: MemoryItem) -> KnowledgePage {
@@ -211,6 +219,7 @@ public struct MemoryNotebook: Sendable {
             Key.supersedes: item.supersedes.map { $0.uuidString.lowercased() } ?? "",
             Key.supersededBy: item.supersededBy.map { $0.uuidString.lowercased() } ?? "",
             Key.retiredAt: item.retiredAt.map(OKFFormat.date) ?? "",
+            Key.rule: item.rule ?? "",
         ]
         let provenance = ([item.provenance] + item.corroboration).map { "- \(line(for: $0))" }.joined(separator: "\n")
         return KnowledgePage(ref: item.ref, type: pageType, title: title(for: item.text), tags: [item.kind.rawValue],
@@ -243,7 +252,8 @@ public struct MemoryNotebook: Sendable {
             reviewedAt: value(Key.reviewedAt).flatMap(OKFFormat.date(from:)),
             supersedes: value(Key.supersedes).flatMap(UUID.init(uuidString:)),
             supersededBy: value(Key.supersededBy).flatMap(UUID.init(uuidString:)),
-            retiredAt: value(Key.retiredAt).flatMap(OKFFormat.date(from:)))
+            retiredAt: value(Key.retiredAt).flatMap(OKFFormat.date(from:)),
+            rule: value(Key.rule))
     }
 
     /// `<source> [ref: <reference|none>]`: the list is always written so a source ending in brackets can't be

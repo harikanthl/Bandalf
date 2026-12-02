@@ -418,7 +418,7 @@ final class Monitor {
             await MainActor.run {
                 if !fakes.isEmpty, fakes != self.lastImpostors {
                     self.alerts.raise(title: "A device is pretending to be your router",
-                                      body: "\(fakes.joined(separator: ", ")) is using your router's hardware address. Open Bandalf's Security page.")
+                                      body: "\(fakes.joined(separator: ", ")) is using your router's hardware address. Open Bandalf's Security page.", security: true)
                 }
                 self.lastImpostors = fakes
             }

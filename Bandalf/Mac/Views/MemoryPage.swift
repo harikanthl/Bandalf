@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import BandalfCore
 import NetworkMemory
 import SwiftUI
 
@@ -12,6 +13,11 @@ struct MemoryPage: View {
     @State private var newDevice: String = "home"
     @State private var editing: UUID?
     @State private var editText = ""
+    @State private var ruleKind = "quiet"
+    @State private var quietStart = 23 * 60
+    @State private var quietEnd = 7 * 60
+    @State private var ruleDevice = ""
+    @State private var thresholdGB = 20
 
     var body: some View {
         ScrollView {
@@ -66,6 +72,38 @@ struct MemoryPage: View {
                     }
                 }
 
+                Card(title: "Change how Bandalf alerts you") {
+                    Text("Rules are memories too: you can see, edit or retire them below. Security alerts always come through.")
+                        .font(.caption).foregroundStyle(Palette.inkMuted).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Picker("Rule", selection: $ruleKind) {
+                            Text("Quiet hours").tag("quiet")
+                            Text("No heavy-use alerts for a device").tag("mute")
+                            Text("Heavy-use alerts only above…").tag("threshold")
+                        }
+                        .labelsHidden().frame(maxWidth: 260)
+                        if ruleKind == "quiet" {
+                            Picker("From", selection: $quietStart) { ForEach(0..<24, id: \.self) { h in Text(AlertPreference.clock(h * 60)).tag(h * 60) } }
+                                .frame(maxWidth: 120)
+                            Picker("to", selection: $quietEnd) { ForEach(0..<24, id: \.self) { h in Text(AlertPreference.clock(h * 60)).tag(h * 60) } }
+                                .frame(maxWidth: 110)
+                        } else {
+                            Picker("Device", selection: $ruleDevice) {
+                                Text("Choose a device").tag("")
+                                ForEach(monitor.rows) { r in Text(r.name).tag(r.id.mac) }
+                            }
+                            .labelsHidden().frame(maxWidth: 220)
+                            if ruleKind == "threshold" {
+                                Stepper("\(thresholdGB) GB an hour", value: $thresholdGB, in: 1...200)
+                            }
+                        }
+                        Spacer()
+                        Button("Add rule") { addRule() }
+                            .buttonStyle(ChipButtonStyle(prominent: true))
+                            .disabled(ruleKind == "quiet" ? quietStart == quietEnd : ruleDevice.isEmpty)
+                    }
+                }
+
                 Card(title: "Remembered (\(memory.active.count))") {
                     if memory.active.isEmpty {
                         Text("Nothing yet. Add a memory above, or tell Ask Bandalf something about a device.")
@@ -93,6 +131,23 @@ struct MemoryPage: View {
         .onAppear { memory.reload() }
     }
 
+    private func addRule() {
+        let row = monitor.rows.first { $0.id.mac == ruleDevice }
+        let pref: AlertPreference
+        switch ruleKind {
+        case "quiet": pref = .quietHours(start: quietStart, end: quietEnd)
+        case "mute":
+            guard let row else { return }
+            pref = .muteSpikes(row.id)
+        default:
+            guard let row else { return }
+            pref = .spikeThreshold(row.id, bytes: UInt64(thresholdGB) * 1_000_000_000)
+        }
+        let scope: MemoryScope = row.map { ruleKind == "quiet" ? .home : .device($0.id) } ?? .home
+        _ = try? memory.add(pref.sentence(deviceName: row?.name), kind: .preference, scope: scope, author: .person,
+                            provenance: MemoryProvenance(source: "Added as a rule on the Memory page"), rule: pref.rule)
+    }
+
     private func about(_ m: MemoryItem) -> String {
         guard let id = m.scope.deviceID else { return "Home" }
         return monitor.rows.first { $0.id == id }?.name ?? "A device not seen lately"
@@ -107,7 +162,7 @@ struct MemoryPage: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(m.text).font(.callout).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             HStack(spacing: 6) {
-                Text("\(kindLabel(m.kind)) · \(about(m)) · \(m.createdAt.formatted(date: .abbreviated, time: .omitted))")
+                Text("\(m.rule != nil ? "Rule" : kindLabel(m.kind)) · \(about(m)) · \(m.createdAt.formatted(date: .abbreviated, time: .omitted))")
                 Text("·")
                 Text(m.provenance.source).lineLimit(1)
             }

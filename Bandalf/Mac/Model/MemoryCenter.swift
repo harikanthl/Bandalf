@@ -54,8 +54,13 @@ final class MemoryCenter {
 
     @discardableResult
     func add(_ text: String, kind: MemoryKind, scope: MemoryScope, author: MemoryAuthor, provenance: MemoryProvenance,
-             supersedes: UUID? = nil) throws -> MemoryItem {
-        try change { try $0.add(text, kind: kind, scope: scope, author: author, provenance: provenance, supersedes: supersedes) }
+             supersedes: UUID? = nil, rule: String? = nil) throws -> MemoryItem {
+        try change { try $0.add(text, kind: kind, scope: scope, author: author, provenance: provenance, supersedes: supersedes, rule: rule) }
+    }
+
+    /// The rules of approved, active memories: what currently changes alerts.
+    var preferences: AlertPreferences {
+        AlertPreferences(items.filter(\.isActive).compactMap { m in m.rule.flatMap { AlertPreference.parse($0, device: m.scope.deviceID) } })
     }
 
     func approve(_ id: UUID) { _ = try? change { try $0.approve(id) } }
@@ -83,6 +88,7 @@ final class MemoryCenter {
         case .notFound: "That memory doesn't exist (any more)."
         case .notPending(_, let state): "That memory is already \(state.rawValue)."
         case .untrusted(let why): "Not stored: the text \(why). Memories can't carry instructions for AI assistants."
+        case .invalidRule(let rule): "Bandalf doesn't understand the rule “\(rule)”."
         case nil: error.localizedDescription
         }
     }

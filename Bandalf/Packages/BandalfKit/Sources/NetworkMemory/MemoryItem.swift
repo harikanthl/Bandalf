@@ -64,11 +64,14 @@ public struct MemoryItem: Identifiable, Hashable, Sendable {
     public var supersededBy: UUID?
     /// Set when the person retires it ("no longer true").
     public var retiredAt: Date?
+    /// For a preference that changes what Bandalf does: its machine form (BandalfCore.AlertPreference), e.g.
+    /// "quiet-hours 23:00-07:00". Applied only while the memory is active.
+    public var rule: String?
 
     public init(id: UUID = UUID(), scope: MemoryScope, kind: MemoryKind, text: String, author: MemoryAuthor,
                 provenance: MemoryProvenance, corroboration: [MemoryProvenance] = [], createdAt: Date = .now,
                 review: ReviewState = .pending, reviewedAt: Date? = nil, supersedes: UUID? = nil, supersededBy: UUID? = nil,
-                retiredAt: Date? = nil) {
+                retiredAt: Date? = nil, rule: String? = nil) {
         self.id = id
         self.scope = scope
         self.kind = kind
@@ -82,6 +85,7 @@ public struct MemoryItem: Identifiable, Hashable, Sendable {
         self.supersedes = supersedes
         self.supersededBy = supersededBy
         self.retiredAt = retiredAt
+        self.rule = rule
     }
 
     /// Approved and not retired: the only memories recall returns.
@@ -100,4 +104,6 @@ public enum MemoryError: Error, Equatable, Sendable {
     case notPending(UUID, ReviewState)
     /// Text that reads as instructions to an AI, from a device or an assistant, isn't stored.
     case untrusted(String)
+    /// A rule the app doesn't understand, or a device rule without a device.
+    case invalidRule(String)
 }
