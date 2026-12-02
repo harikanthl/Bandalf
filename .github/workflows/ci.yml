@@ -1,0 +1,74 @@
+# The green checks from docs/AGENT_GUIDE.md §1, on every push and pull request.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  packages:
+    name: BandalfKit tests
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26.2 (the version the app is developed with)
+        run: sudo xcode-select -s /Applications/Xcode_26.2.app
+      - name: swift test
+        working-directory: Bandalf/Packages/BandalfKit
+        run: swift test
+
+  app:
+    name: Mac app build
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26.2
+        run: sudo xcode-select -s /Applications/Xcode_26.2.app
+      - name: xcodebuild (unsigned; CI has no developer certificate)
+        working-directory: Bandalf
+        run: |
+          xcodebuild -project Bandalf.xcodeproj -scheme BandalfMac -configuration Debug \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" build
+
+  relay:
+    name: Relay typecheck and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: relay
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: relay/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npx vitest run
+
+  repo:
+    name: Plugin and recipe catalog
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Claude Code plugin and marketplace validate
+        run: npx -y @anthropic-ai/claude-code@2.1.334 plugin validate .
+      - name: Recipe index matches the files and is signed
+        run: node recipes/build-index.mjs --check
+      - name: The app ships the same catalog key as recipes/signing-key.pub
+        run: grep -qF "$(cat recipes/signing-key.pub)" Bandalf/Mac/Services/Services.swift

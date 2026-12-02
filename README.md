@@ -42,4 +42,4 @@ Run `relay/scripts/deploy.sh` to put a small relay in your own Cloudflare accoun
 
 ## Licence
 
-Bandalf is free software, licensed under the GNU General Public License v3.0 or later. Credits for the open-source tools and data it uses are listed in the app under Settings > Credits.
+Bandalf is free software, licensed under the GNU General Public License v3.0 or later: see [LICENSE](LICENSE). Credits for the open-source tools and data it uses are listed in the app under Settings > Credits.

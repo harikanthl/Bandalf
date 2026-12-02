@@ -1,3 +1,10 @@
+> **Historical (December 2026).** This plan predates the code. For how Bandalf works now, and what is left to do, read [docs/AGENT_GUIDE.md](../docs/AGENT_GUIDE.md). Where the two disagree, the guide is right. What changed since this plan:
+> - **Open source:** GPL-3.0-or-later, public repo. The "closed source" licensing limits in §2 no longer apply.
+> - **Name:** the app is Bandalf (§8.6).
+> - **Bots:** AI assistants reach Bandalf over MCP, locally and through the relay in `relay/`. Messenger bots were dropped.
+> - **Routers:** first-run auto-detection, six more adapters, and AI-learned router recipes with a signed community catalog (`recipes/`).
+> - **Build order:** Phases 1 to 4 are built. The iPhone app, notarized releases and the Mac DNS extension come last.
+
 # datatracker: product and build plan
 
 _Synthesised 2026-12-02 from research/01–07. Working name: "datatracker"._

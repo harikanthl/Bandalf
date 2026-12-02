@@ -172,7 +172,7 @@ public enum NetworkIntegrity {
                 var addr = inet.sin_addr
                 var text = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
                 inet_ntop(AF_INET, &addr, &text, socklen_t(INET_ADDRSTRLEN))
-                out[String(cString: text)] = mac
+                out[String(decoding: text.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)] = mac
             }
         }
         return out

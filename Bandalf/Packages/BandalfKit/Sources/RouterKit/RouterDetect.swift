@@ -45,7 +45,7 @@ public enum RouterDetect {
     /// Pure: the fingerprint against built-in rules, then saved recipes.
     public static func classify(_ f: Fingerprint, recipes: [RouterRecipe] = []) -> Result {
         let t = (f.title ?? "").lowercased(), b = f.body, s = (f.server ?? "").lowercased(), r = (f.realm ?? "").lowercased()
-        let m = (f.upnpManufacturer ?? "").lowercased(), model = (f.upnpModel ?? "").lowercased()
+        let m = (f.upnpManufacturer ?? "").lowercased()
         func any(_ words: [String], in text: String) -> Bool { words.contains { text.contains($0) } }
 
         if f.paths.contains("/WCGI") || any(["jiofiber", "airfiber", "jio "], in: t) || any(["reliance jio", "jio platforms"], in: m) { return .builtIn(.jioAirFiber) }

@@ -61,7 +61,7 @@ public enum SSDP {
             guard n > 0, let text = String(bytes: buf[0..<n], encoding: .utf8) else { continue }
             var ipBuf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
             inet_ntop(AF_INET, &from.sin_addr, &ipBuf, socklen_t(INET_ADDRSTRLEN))
-            let ip = String(cString: ipBuf)
+            let ip = String(decoding: ipBuf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
             guard let loc = header("LOCATION", in: text).flatMap(URL.init(string:)), loc.host() == ip else { continue }
             let key = "\(ip)|\(loc.absoluteString)"
             if seen[key] == nil { seen[key] = Answer(from: ip, location: loc, st: header("ST", in: text), server: header("SERVER", in: text)) }
